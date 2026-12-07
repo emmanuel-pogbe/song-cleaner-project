@@ -1,0 +1,395 @@
+(() => {
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const state = { songs: [], selectedSongId: null, version: 0, content: null, editable: false };
+  const byId = (id) => document.getElementById(id);
+  const statusLabels = {
+    todo: "To do",
+    assigned: "Assigned",
+    in_progress: "In progress",
+    in_review: "In review",
+    changes_requested: "Changes requested",
+    approved: "Approved",
+  };
+  const makeId = () => window.crypto && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+  async function api(path, options = {}) {
+    const headers = { ...(options.headers || {}) };
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(options.method)) {
+      headers["X-CSRF-Token"] = csrf;
+    }
+    const response = await fetch(path, { ...options, headers, credentials: "same-origin" });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`);
+    return body;
+  }
+
+  function showMessage(message, isError = false) {
+    const target = byId("editor-message");
+    target.textContent = message;
+    target.classList.toggle("error-text", isError);
+    byId("save-state").textContent = "";
+  }
+
+  function markDirty() {
+    byId("save-state").textContent = "Unsaved changes";
+  }
+
+  function renderQueue() {
+    const list = byId("queue-list");
+    const search = byId("song-search").value.trim().toLowerCase();
+    list.replaceChildren();
+    const filtered = state.songs.filter((song) =>
+      `${song.title} ${song.author} ${song.song_id}`.toLowerCase().includes(search)
+    );
+    if (!filtered.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted small";
+      empty.textContent = state.songs.length ? "No songs match your search." : "No assigned songs yet.";
+      list.append(empty);
+      return;
+    }
+    for (const song of filtered) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `queue-item${song.song_id === state.selectedSongId ? " active" : ""}`;
+      const text = document.createElement("span");
+      const title = document.createElement("span");
+      title.className = "queue-title";
+      title.textContent = song.title || `Song ${song.song_id}`;
+      const author = document.createElement("span");
+      author.className = "queue-author";
+      author.textContent = song.author || statusLabels[song.status] || "";
+      text.append(title, author);
+      const dot = document.createElement("span");
+      dot.className = `status-dot ${song.status}`;
+      dot.setAttribute("aria-label", statusLabels[song.status] || song.status);
+      button.append(text, dot);
+      button.addEventListener("click", () => loadSong(song.song_id));
+      list.append(button);
+    }
+  }
+
+  async function refreshQueue() {
+    byId("queue-message").textContent = "Loading your queue…";
+    try {
+      const result = await api("/api/my/songs");
+      state.songs = result.songs || [];
+      renderQueue();
+      byId("queue-message").textContent = `${state.songs.length} assigned song${state.songs.length === 1 ? "" : "s"}`;
+    } catch (error) {
+      byId("queue-message").textContent = error.message;
+    }
+  }
+
+  function createParagraphRow(paragraph, index, paragraphCount) {
+    const row = document.createElement("div");
+    row.className = "paragraph-row";
+    row.dataset.paragraphId = paragraph.id;
+    const kind = document.createElement("select");
+    kind.setAttribute("aria-label", "Paragraph type");
+    for (const [value, label] of [["text", "Lyric line"], ["label", "Section label"]]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      kind.append(option);
+    }
+    kind.value = paragraph.kind;
+    const textarea = document.createElement("textarea");
+    textarea.value = paragraph.text;
+    textarea.rows = Math.max(1, Math.min(4, paragraph.text.split("\n").length));
+    textarea.setAttribute("aria-label", paragraph.kind === "label" ? "Section label text" : "Lyric text");
+    const actions = document.createElement("div");
+    actions.className = "paragraph-actions";
+    for (const [label, delta, accessible] of [
+      ["↑", -1, "Move paragraph up"],
+      ["↓", 1, "Move paragraph down"],
+    ]) {
+      const move = document.createElement("button");
+      move.type = "button";
+      move.textContent = label;
+      move.setAttribute("aria-label", accessible);
+      move.disabled = !state.editable || index + delta < 0 || index + delta >= paragraphCount;
+      move.addEventListener("click", () => {
+        const current = readContentFromEditor();
+        const cardIndex = Array.from(byId("slides-editor").querySelectorAll(".slide-card"))
+          .indexOf(row.closest(".slide-card"));
+        const paragraphs = current.slides[cardIndex].paragraphs;
+        const [moved] = paragraphs.splice(index, 1);
+        paragraphs.splice(index + delta, 0, moved);
+        state.content = current;
+        renderSlides(current);
+        markDirty();
+      });
+      actions.append(move);
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "remove-paragraph";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", "Remove paragraph");
+    actions.append(remove);
+    kind.addEventListener("change", () => {
+      textarea.setAttribute("aria-label", kind.value === "label" ? "Section label text" : "Lyric text");
+      markDirty();
+    });
+    textarea.addEventListener("input", markDirty);
+    remove.addEventListener("click", () => {
+      const card = row.closest(".slide-card");
+      row.remove();
+      if (!card.querySelector(".paragraph-row")) {
+        card.remove();
+        if (!byId("slides-editor").querySelector(".slide-card")) {
+          addSlide();
+        } else {
+          const current = readContentFromEditor();
+          state.content = current;
+          renderSlides(current);
+        }
+      }
+      markDirty();
+    });
+    row.append(kind, textarea, actions);
+    return row;
+  }
+
+  function readContentFromEditor() {
+    return {
+      title: byId("song-title").value,
+      author: byId("song-author").value,
+      slides: Array.from(byId("slides-editor").querySelectorAll(".slide-card")).map((card) => ({
+        id: card.dataset.slideId,
+        paragraphs: Array.from(card.querySelectorAll(".paragraph-row")).map((row) => ({
+          id: row.dataset.paragraphId,
+          kind: row.querySelector("select").value,
+          text: row.querySelector("textarea").value,
+        })),
+      })),
+    };
+  }
+
+  function renderSlides(content) {
+    const editor = byId("slides-editor");
+    editor.replaceChildren();
+    content.slides.forEach((slide, index) => {
+      const card = document.createElement("section");
+      card.className = "slide-card";
+      card.dataset.slideId = slide.id;
+      const header = document.createElement("div");
+      header.className = "slide-card-head";
+      const number = document.createElement("span");
+      number.className = "slide-number";
+      number.textContent = `SLIDE ${index + 1}`;
+      const actions = document.createElement("div");
+      actions.className = "slide-actions";
+      for (const [label, delta, accessible] of [
+        ["↑", -1, "Move slide up"],
+        ["↓", 1, "Move slide down"],
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.setAttribute("aria-label", accessible);
+        button.disabled = !state.editable || index + delta < 0 || index + delta >= content.slides.length;
+        button.addEventListener("click", () => {
+          const current = readContentFromEditor();
+          const [moved] = current.slides.splice(index, 1);
+          current.slides.splice(index + delta, 0, moved);
+          state.content = current;
+          renderSlides(current);
+          markDirty();
+        });
+        actions.append(button);
+      }
+      const removeSlide = document.createElement("button");
+      removeSlide.type = "button";
+      removeSlide.textContent = "Remove";
+      removeSlide.setAttribute("aria-label", `Remove slide ${index + 1}`);
+      removeSlide.disabled = !state.editable || content.slides.length === 1;
+      removeSlide.addEventListener("click", () => {
+        const current = readContentFromEditor();
+        current.slides.splice(index, 1);
+        state.content = current;
+        renderSlides(current);
+        markDirty();
+      });
+      actions.append(removeSlide);
+      header.append(number, actions);
+      const paragraphs = document.createElement("div");
+      paragraphs.className = "paragraph-list";
+      slide.paragraphs.forEach((paragraph, paragraphIndex) =>
+        paragraphs.append(
+          createParagraphRow(paragraph, paragraphIndex, slide.paragraphs.length)
+        )
+      );
+      card.append(header, paragraphs);
+      editor.append(card);
+    });
+    editor.querySelectorAll("input, select, textarea, button").forEach((control) => {
+      if (control.id !== "add-line" && control.id !== "add-label" && control.id !== "add-slide") {
+        control.disabled = !state.editable || control.disabled;
+      }
+    });
+  }
+
+  async function loadSong(songId) {
+    showMessage("");
+    try {
+      const result = await api(`/api/songs/${songId}`);
+      state.selectedSongId = songId;
+      state.version = result.version;
+      state.content = result.content;
+      state.editable = ["assigned", "in_progress", "changes_requested"].includes(result.status);
+      byId("editor-empty").hidden = true;
+      byId("editor-content").hidden = false;
+      byId("empty-details").hidden = true;
+      byId("song-details").hidden = false;
+      byId("editor-title").textContent = result.content.title || `Song ${songId}`;
+      byId("song-title").value = result.content.title;
+      byId("song-author").value = result.content.author;
+      byId("detail-title").textContent = result.content.title || `Song ${songId}`;
+      byId("detail-author").textContent = result.content.author || "Author not listed";
+      byId("detail-status").textContent = statusLabels[result.status] || result.status;
+      byId("detail-id").textContent = String(songId);
+      byId("detail-slides").textContent = String(result.content.slides.length);
+      byId("detail-progress").textContent = state.editable ? "Editing available" : "Read only";
+      for (const id of ["song-title", "song-author", "add-line", "add-label", "add-slide", "save-draft", "submit-review"]) {
+        byId(id).disabled = !state.editable;
+      }
+      renderSlides(result.content);
+      renderQueue();
+      if (!state.editable) showMessage("This song is locked while it is under review or has been approved.");
+    } catch (error) {
+      showMessage(error.message, true);
+    }
+  }
+
+  function addParagraph(kind) {
+    const current = readContentFromEditor();
+    if (!current.slides.length) current.slides.push({ id: makeId(), paragraphs: [] });
+    current.slides[current.slides.length - 1].paragraphs.push({
+      id: makeId(),
+      kind,
+      text: "",
+    });
+    state.content = current;
+    renderSlides(current);
+    markDirty();
+    const rows = byId("slides-editor").querySelectorAll(".paragraph-row textarea");
+    rows[rows.length - 1].focus();
+  }
+
+  function addSlide() {
+    const current = byId("slides-editor").querySelector(".slide-card")
+      ? readContentFromEditor()
+      : { title: byId("song-title").value, author: byId("song-author").value, slides: [] };
+    current.slides.push({
+      id: makeId(),
+      paragraphs: [{ id: makeId(), kind: "text", text: "" }],
+    });
+    state.content = current;
+    renderSlides(current);
+    markDirty();
+    const rows = byId("slides-editor").querySelectorAll(".paragraph-row textarea");
+    rows[rows.length - 1].focus();
+  }
+
+  async function saveDraft() {
+    if (!state.selectedSongId) return null;
+    const data = readContentFromEditor();
+    if (!data.title.trim()) {
+      showMessage("Enter a song title before saving.", true);
+      byId("song-title").focus();
+      return null;
+    }
+    const button = byId("save-draft");
+    button.disabled = true;
+    byId("submit-review").disabled = true;
+    showMessage("Saving draft…");
+    try {
+      const result = await api(`/api/songs/${state.selectedSongId}/draft`, {
+        method: "PUT",
+        body: JSON.stringify({ ...data, version: state.version }),
+      });
+      state.version = result.version;
+      state.content = result.content;
+      byId("save-state").textContent = `Saved ${new Date(result.saved_at).toLocaleTimeString()}`;
+      showMessage("Draft saved.");
+      byId("detail-status").textContent = statusLabels.in_progress;
+      byId("detail-progress").textContent = "Editing in progress";
+      const song = state.songs.find((item) => item.song_id === state.selectedSongId);
+      if (song) song.status = "in_progress";
+      renderQueue();
+      return result;
+    } catch (error) {
+      showMessage(error.message, true);
+      return null;
+    } finally {
+      button.disabled = !state.editable;
+      byId("submit-review").disabled = !state.editable;
+    }
+  }
+
+  async function submitForReview() {
+    const saved = await saveDraft();
+    if (!saved) return;
+    byId("submit-review").disabled = true;
+    try {
+      const result = await api(`/api/songs/${state.selectedSongId}/submit`, {
+        method: "POST",
+        body: JSON.stringify({ version: state.version }),
+      });
+      showMessage("Submitted for administrator review.");
+      state.editable = false;
+      byId("detail-status").textContent = statusLabels[result.status];
+      byId("detail-progress").textContent = "Awaiting review";
+      for (const id of ["song-title", "song-author", "add-line", "add-label", "add-slide", "save-draft", "submit-review"]) {
+        byId(id).disabled = true;
+      }
+      const song = state.songs.find((item) => item.song_id === state.selectedSongId);
+      if (song) song.status = result.status;
+      renderQueue();
+    } catch (error) {
+      showMessage(error.message, true);
+      byId("submit-review").disabled = !state.editable;
+    }
+  }
+
+  byId("claim-batch").addEventListener("click", async () => {
+    const button = byId("claim-batch");
+    button.disabled = true;
+    byId("queue-message").textContent = "Claiming songs…";
+    try {
+      const result = await api("/api/batches", {
+        method: "POST",
+        body: JSON.stringify({ size: Number(byId("batch-size").value) }),
+      });
+      await refreshQueue();
+      byId("queue-message").textContent = `Claimed ${result.claimed_count} song${result.claimed_count === 1 ? "" : "s"}.`;
+      if (result.songs.length) loadSong(result.songs[0].song_id);
+    } catch (error) {
+      byId("queue-message").textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  byId("refresh-queue").addEventListener("click", refreshQueue);
+  byId("song-search").addEventListener("input", renderQueue);
+  byId("add-line").addEventListener("click", () => addParagraph("text"));
+  byId("add-label").addEventListener("click", () => addParagraph("label"));
+  byId("add-slide").addEventListener("click", addSlide);
+  byId("save-draft").addEventListener("click", saveDraft);
+  byId("submit-review").addEventListener("click", submitForReview);
+  byId("song-title").addEventListener("input", () => {
+    byId("editor-title").textContent = byId("song-title").value || "Untitled song";
+    byId("detail-title").textContent = byId("song-title").value || "Untitled song";
+    markDirty();
+  });
+  byId("song-author").addEventListener("input", () => {
+    byId("detail-author").textContent = byId("song-author").value || "Author not listed";
+    markDirty();
+  });
+  refreshQueue();
+})();

@@ -1,0 +1,104 @@
+# Song Cleaner
+
+Song Cleaner is a Flask application for editing existing EasyWorship songs with an editor workflow and administrator review. Editors claim batches of 10, 20, or 30 songs, save drafts, and submit them for review. Only an administrator approval writes changes to `Songs.db` and `SongWords.db`.
+
+## Requirements
+
+- Python 3.11 or later
+- The matching EasyWorship `Songs.db` and `SongWords.db` files
+- A persistent writable directory for `Users.db`
+
+## Local setup (PowerShell)
+
+From the project directory:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+$env:FLASK_SECRET_KEY = (python -c "import secrets; print(secrets.token_hex(32))")
+$env:USERS_DB_PATH = (Join-Path $PWD "var\Users.db")
+$env:SONGS_DB_PATH = (Join-Path $PWD "backup\Songs.db")
+$env:SONGWORDS_DB_PATH = (Join-Path $PWD "backup\SongWords.db")
+$env:ADMIN_LOGIN_NUMBER = "900000"
+$env:ADMIN_INITIAL_PASSWORD = "Replace-this-with-a-long-password"
+$env:APP_ENV = "development"
+$env:SESSION_COOKIE_SECURE = "false"
+python main.py
+```
+
+Open `http://127.0.0.1:8000`. The development server is not suitable for production. The sample EasyWorship databases are ignored by Git and should be treated as test inputs; run approval tests against copies only.
+
+The initial admin is created in `Users.db` on the first startup. Later starts do not replace that account's password. Admins can create editor accounts from the admin dashboard; passwords should be shared with users securely.
+
+## Configuration
+
+Copy `.env.example` into a protected deployment environment and set unique values. The application reads environment variables directly; it does not load `.env` files itself.
+
+| Variable | Required | Purpose |
+|---|---:|---|
+| `FLASK_SECRET_KEY` | Yes | Random, private session-signing key. |
+| `USERS_DB_PATH` | Yes | Persistent app database for users, assignments, drafts, reviews, and audit history. |
+| `SONGS_DB_PATH` | Yes | Path to the EasyWorship song database. |
+| `SONGWORDS_DB_PATH` | Yes | Path to the matching EasyWorship lyrics database. |
+| `ADMIN_LOGIN_NUMBER` | Yes | Numeric login for the first admin. |
+| `ADMIN_INITIAL_PASSWORD` | Yes | Initial password used only if that admin does not already exist; minimum 12 characters. |
+| `APP_ENV` | No | `production` enables secure session cookies by default. |
+| `FLASK_DEBUG` | No | Defaults to `false`; do not enable in production. |
+| `HOST` | No | Bind address; defaults to `127.0.0.1`. |
+| `PORT` | No | Listening port; defaults to `8000`. |
+| `SESSION_COOKIE_SECURE` | No | Set `true` behind HTTPS; defaults to true in production and false in development. |
+| `TRUSTED_HOSTS` | No | Comma-separated allowed hostnames. Configure host validation at the reverse proxy as well. |
+| `BACKUP_DIR` | No | Reserved path for operational backups; defaults to `./var/backups`. |
+
+Never put live passwords or secret keys in source control. Use a secret manager or protected environment configuration for production. The first admin's environment password is not rotated or reapplied on subsequent startups.
+
+## Production deployment on Linux
+
+Mount a persistent **local** volume at `/var/lib/song-cleaner` and place the matching EasyWorship databases there:
+
+```text
+/var/lib/song-cleaner/
+  Users.db
+  Songs.db
+  SongWords.db
+  backups/
+```
+
+The service account needs read/write access to the three database files and write access to the containing directory (SQLite may create journal files). Restrict the directory to the service account. Do not use a network filesystem for these SQLite files. Run one application deployment against a shared local volume; SQLite serializes writers, and approval/export operations require short exclusive coordination.
+
+Create a dedicated virtual environment and install dependencies:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Set all required environment values through the service manager or secret manager, then run with a production WSGI server behind an HTTPS reverse proxy:
+
+```sh
+gunicorn --workers 2 --threads 4 --bind 0.0.0.0:8000 main:app
+```
+
+Keep Flask debug disabled, enforce HTTPS at the proxy, set `SESSION_COOKIE_SECURE=true`, restrict admin access at the network layer where practical, and expose `/healthz` for liveness and `/readyz` for database readiness. Never run the Flask development server in production.
+
+Approval uses a single SQLite transaction across `Songs.db`, `SongWords.db`, and `Users.db` so lyrics, song metadata, and workflow status change together. For SQLite's cross-database atomic commit, all three files must use a rollback journal; approval returns an error rather than writing if any database uses WAL mode. Do not change journal modes while the application is running. Keep backups before importing production databases, and test restore procedures before rollout.
+
+## Workflow and safety
+
+- Editor drafts and review state live only in `Users.db`; EasyWorship schemas are not extended.
+- A `word.song_id` joins to `song.rowid`; the two tables have independent rowids.
+- RTF paragraphs and slide boundaries are parsed separately. A paragraph without `\\sdslidemarker` remains on the current slide.
+- Approval resets `song.presentation_id` to zero, advances revision values, preserves the existing song identity UIDs, and refreshes the slide UIDs/revision metadata.
+- Administrators can download an authenticated ZIP with snapshots named `Songs.db` and `SongWords.db`; it excludes `Users.db`.
+
+## Tests
+
+Run the standard-library unit and integration test suite:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+Tests create temporary copies of the sample databases and must never mutate `backup\Songs.db` or `backup\SongWords.db`.

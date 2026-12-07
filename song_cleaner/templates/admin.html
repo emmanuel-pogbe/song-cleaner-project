@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Admin dashboard · Song Cleaner{% endblock %}
+{% block content %}
+<header class="topbar">
+  <a class="brand" href="/">Song Cleaner</a>
+  <div class="topbar-right">
+    <span class="user-pill">Admin {{ user.login_number }}</span>
+    <a class="quiet-link" href="{{ url_for('export_databases') }}">Download databases</a>
+    <form method="post" action="{{ url_for('logout') }}">
+      <input type="hidden" name="csrf_token" value="{{ session.get('_csrf_token', '') }}">
+      <button class="quiet" type="submit">Sign out</button>
+    </form>
+  </div>
+</header>
+<main class="admin-shell">
+  <div class="admin-heading">
+    <div>
+      <p class="eyebrow">ADMINISTRATION</p>
+      <h1>Review dashboard</h1>
+      <p class="muted">Review submissions before they are written to EasyWorship.</p>
+    </div>
+  </div>
+  <section id="status-cards" class="status-cards" aria-label="Workflow status">
+    <div class="status-card"><span>To do</span><strong id="stat-todo">—</strong></div>
+    <div class="status-card"><span>Assigned</span><strong id="stat-assigned">—</strong></div>
+    <div class="status-card"><span>In progress</span><strong id="stat-in_progress">—</strong></div>
+    <div class="status-card highlighted"><span>In review</span><strong id="stat-in_review">—</strong></div>
+    <div class="status-card"><span>Changes requested</span><strong id="stat-changes_requested">—</strong></div>
+    <div class="status-card"><span>Approved</span><strong id="stat-approved">—</strong></div>
+  </section>
+  <section class="admin-card inventory-card">
+    <div class="card-heading">
+      <div><p class="eyebrow">DATABASE</p><h2>All songs</h2></div>
+    </div>
+    <div class="inventory-controls">
+      <label class="sr-only" for="inventory-search">Search all songs</label>
+      <input id="inventory-search" type="search" placeholder="Search title, author, or ID">
+      <label class="sr-only" for="inventory-status">Filter by status</label>
+      <select id="inventory-status">
+        <option value="all">All songs</option>
+        <option value="todo">To do</option>
+        <option value="assigned">Assigned</option>
+        <option value="in_progress">In progress</option>
+        <option value="in_review">In review</option>
+        <option value="changes_requested">Changes requested</option>
+        <option value="approved">Approved</option>
+        <option value="unavailable">No lyrics record</option>
+      </select>
+    </div>
+    <div id="song-inventory" class="inventory-list" aria-live="polite"></div>
+    <p id="inventory-message" class="muted small"></p>
+  </section>
+  <div class="admin-grid">
+    <section class="admin-card">
+      <div class="card-heading">
+        <div><p class="eyebrow">SUBMISSIONS</p><h2>Waiting for review</h2></div>
+        <button id="refresh-reviews" class="icon-button" type="button" aria-label="Refresh reviews">↻</button>
+      </div>
+      <div id="review-list" class="review-list"></div>
+      <p id="review-list-message" class="muted small" aria-live="polite"></p>
+    </section>
+    <section class="admin-card review-detail">
+      <div id="review-empty" class="empty-state">
+        <span class="empty-icon" aria-hidden="true">✓</span>
+        <p>Select a submission to compare it with the original.</p>
+      </div>
+      <div id="review-content" hidden>
+        <p class="eyebrow">REVIEW SONG</p>
+        <h2 id="review-title"></h2>
+        <p id="review-byline" class="muted"></p>
+        <div class="metadata-row review-metadata">
+          <label>Review title<input id="review-title-input" type="text" maxlength="500"></label>
+          <label>Author<input id="review-author-input" type="text" maxlength="500"></label>
+        </div>
+        <div class="footer-actions">
+          <button id="save-review-metadata" class="secondary" type="button">Save metadata edits</button>
+        </div>
+        <div class="comparison">
+          <section><h3>Original</h3><div id="review-original" class="lyric-preview"></div></section>
+          <section><h3>Submitted</h3><div id="review-submitted" class="lyric-preview"></div></section>
+        </div>
+        <label class="feedback-label" for="review-feedback">Feedback (required when returning for changes)</label>
+        <textarea id="review-feedback" rows="3" maxlength="4000"></textarea>
+        <div class="footer-actions">
+          <button id="request-changes" class="secondary" type="button">Return for changes</button>
+          <button id="approve-review" class="primary" type="button">Approve and apply</button>
+        </div>
+        <p id="review-message" class="muted" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+  </div>
+  <section class="admin-card account-card">
+    <div class="card-heading">
+      <div><p class="eyebrow">ASSIGNMENTS</p><h2>Active editor work</h2></div>
+      <button id="refresh-assignments" class="icon-button" type="button" aria-label="Refresh assignments">↻</button>
+    </div>
+    <p class="muted small">Releasing a song discards its saved draft and makes it available to claim again.</p>
+    <div id="assignment-list" class="users-list"></div>
+    <p id="assignment-message" class="muted small" aria-live="polite"></p>
+  </section>
+  <section class="admin-card account-card">
+    <div class="card-heading">
+      <div><p class="eyebrow">ACCESS</p><h2>Editor accounts</h2></div>
+    </div>
+    <form id="create-user-form" class="create-user-form">
+      <label>Login number<input name="login_number" inputmode="numeric" pattern="[0-9]+" required maxlength="32"></label>
+      <label>Initial password<input name="password" type="password" minlength="12" required autocomplete="new-password"></label>
+      <button class="primary" type="submit">Create editor</button>
+    </form>
+    <p id="users-message" class="muted small" aria-live="polite"></p>
+    <div id="users-list" class="users-list"></div>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='admin.js') }}" defer></script>
+{% endblock %}

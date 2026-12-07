@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Editing workspace · Song Cleaner{% endblock %}
+{% block content %}
+<header class="topbar">
+  <a class="brand" href="/">Song Cleaner</a>
+  <div class="topbar-right">
+    <span class="user-pill">Editor {{ user.login_number }}</span>
+    <form method="post" action="{{ url_for('logout') }}">
+      <input type="hidden" name="csrf_token" value="{{ session.get('_csrf_token', '') }}">
+      <button class="quiet" type="submit">Sign out</button>
+    </form>
+  </div>
+</header>
+<main class="workspace" id="workspace">
+  <aside class="pane queue-pane">
+    <div class="pane-heading">
+      <div>
+        <p class="eyebrow">YOUR WORK</p>
+        <h1>Song queue</h1>
+      </div>
+      <button id="refresh-queue" class="icon-button" type="button" aria-label="Refresh queue">↻</button>
+    </div>
+    <div class="claim-row">
+      <label for="batch-size">Claim batch</label>
+      <select id="batch-size" aria-label="Songs per batch">
+        <option value="10">10 songs</option>
+        <option value="20">20 songs</option>
+        <option value="30">30 songs</option>
+      </select>
+      <button id="claim-batch" class="primary" type="button">Claim</button>
+    </div>
+    <label class="sr-only" for="song-search">Filter your song queue</label>
+    <input id="song-search" class="search-input" type="search" placeholder="Find a song">
+    <div id="queue-list" class="queue-list" aria-label="Assigned songs"></div>
+    <p id="queue-message" class="muted small" aria-live="polite"></p>
+  </aside>
+
+  <aside class="pane detail-pane">
+    <p class="eyebrow">SELECTED SONG</p>
+    <div id="empty-details" class="empty-state">
+      <span class="empty-icon" aria-hidden="true">♫</span>
+      <p>Choose a song from your queue to begin.</p>
+    </div>
+    <div id="song-details" hidden>
+      <h2 id="detail-title"></h2>
+      <p id="detail-author" class="muted"></p>
+      <div class="detail-rule"></div>
+      <span id="detail-status" class="status-badge"></span>
+      <dl class="detail-list">
+        <dt>Song ID</dt><dd id="detail-id"></dd>
+        <dt>Slides</dt><dd id="detail-slides"></dd>
+        <dt>Progress</dt><dd id="detail-progress"></dd>
+      </dl>
+      <div class="detail-tip">
+        <strong>Editing tip</strong>
+        <p>Add a line to keep it on the current slide. Use “New slide” only when the text should appear on a separate EasyWorship slide.</p>
+      </div>
+    </div>
+  </aside>
+
+  <section class="pane editor-pane" aria-label="Song editor">
+    <div class="editor-heading">
+      <div>
+        <p class="eyebrow">SONG CONTENT</p>
+        <h1 id="editor-title">Choose a song to edit</h1>
+      </div>
+      <span id="save-state" class="save-state" aria-live="polite"></span>
+    </div>
+    <div id="editor-empty" class="editor-empty">
+      <div class="empty-icon large" aria-hidden="true">♫</div>
+      <h2>Your editing space</h2>
+      <p>Select an assigned song or claim a batch to get started.</p>
+    </div>
+    <div id="editor-content" hidden>
+      <div class="metadata-row">
+        <label>Song title
+          <input id="song-title" type="text" maxlength="500" required>
+        </label>
+        <label>Author
+          <input id="song-author" type="text" maxlength="500">
+        </label>
+      </div>
+      <div class="lyrics-toolbar">
+        <div>
+          <h2>Lyrics and slides</h2>
+          <p class="muted small">Keep related lines together; add a slide break when EasyWorship should show a new slide.</p>
+        </div>
+        <div class="toolbar-actions">
+          <button id="add-line" class="secondary" type="button">＋ Add line</button>
+          <button id="add-label" class="secondary" type="button">＋ Add label</button>
+          <button id="add-slide" class="secondary" type="button">＋ New slide</button>
+        </div>
+      </div>
+      <div id="slides-editor" class="slides-editor"></div>
+      <div class="editor-footer">
+        <p id="editor-message" class="muted" role="status" aria-live="polite"></p>
+        <div class="footer-actions">
+          <button id="save-draft" class="secondary" type="button">Save draft</button>
+          <button id="submit-review" class="primary" type="button">Submit for review</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='editor.js') }}" defer></script>
+{% endblock %}

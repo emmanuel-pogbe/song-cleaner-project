@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Song Cleaner{% endblock %}
+{% block content %}
+<main class="login-shell">
+  <section class="login-card">
+    <div class="brand-mark" aria-hidden="true">♪</div>
+    <h1>Song Cleaner</h1>
+    <p class="muted">Sign in to edit or review songs.</p>
+    {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="{{ url_for('login_post') }}">
+      <input type="hidden" name="csrf_token" value="{{ session.get('_csrf_token', '') }}">
+      <label for="login-number">Login number</label>
+      <input id="login-number" name="login_number" type="text" inputmode="numeric"
+             autocomplete="username" required pattern="[0-9]+" maxlength="32" autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password"
+             autocomplete="current-password" required>
+      <button class="primary wide" type="submit">Sign in</button>
+    </form>
+  </section>
+</main>
+{% endblock %}
