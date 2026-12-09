@@ -14,7 +14,7 @@ from werkzeug.security import generate_password_hash
 
 from .rtf import RTFError, parse_rtf, serialize_document
 
-BUSY_TIMEOUT_MS = 5000
+BUSY_TIMEOUT_MS = 30_000
 
 
 class ClosingConnection(sqlite3.Connection):
@@ -475,8 +475,8 @@ def approve_source_update(
         conn.execute("ATTACH DATABASE ? AS songwords", (words_path,))
         conn.execute("ATTACH DATABASE ? AS appdata", (users_path,))
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA songwords.busy_timeout = 5000")
-        conn.execute("PRAGMA appdata.busy_timeout = 5000")
+        conn.execute(f"PRAGMA songwords.busy_timeout = {BUSY_TIMEOUT_MS}")
+        conn.execute(f"PRAGMA appdata.busy_timeout = {BUSY_TIMEOUT_MS}")
         modes = {
             str(conn.execute("PRAGMA main.journal_mode").fetchone()[0]).lower(),
             str(conn.execute("PRAGMA songwords.journal_mode").fetchone()[0]).lower(),
