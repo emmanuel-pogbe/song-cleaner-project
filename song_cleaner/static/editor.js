@@ -1,6 +1,18 @@
 (() => {
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
-  const state = { songs: [], selectedSongId: null, version: 0, content: null, editable: false };
+  const state = {
+    songs: [],
+    selectedSongId: null,
+    version: 0,
+    content: null,
+    editable: false,
+    undoStack: [],
+    lastFocusedParagraphId: null,
+    typingGroupActive: false,
+    typingGroupTimer: null,
+    selectUndoSnapshot: null,
+  };
+  const undoLimit = 100;
   const byId = (id) => document.getElementById(id);
   const statusLabels = {
     todo: "To do",
@@ -35,6 +47,104 @@
 
   function markDirty() {
     byId("save-state").textContent = "Unsaved changes";
+  }
+
+  function updateUndoButton() {
+    byId("undo-edit").disabled = !state.editable || state.undoStack.length === 0;
+  }
+
+  function closeTypingGroup() {
+    if (state.typingGroupTimer) window.clearTimeout(state.typingGroupTimer);
+    state.typingGroupTimer = null;
+    state.typingGroupActive = false;
+  }
+
+  function captureEditorSnapshot() {
+    const active = document.activeElement;
+    const row = active?.closest?.(".paragraph-row");
+    const focus = row
+      ? {
+          paragraphId: row.dataset.paragraphId,
+          control: active.tagName === "SELECT" ? "select" : "textarea",
+          start: typeof active.selectionStart === "number" ? active.selectionStart : null,
+          end: typeof active.selectionEnd === "number" ? active.selectionEnd : null,
+        }
+      : active?.id
+        ? { id: active.id }
+        : null;
+    return {
+      content: JSON.parse(JSON.stringify(readContentFromEditor())),
+      focus,
+    };
+  }
+
+  function appendUndoSnapshot(snapshot) {
+    if (!state.editable) return;
+    state.undoStack.push(snapshot);
+    if (state.undoStack.length > undoLimit) state.undoStack.shift();
+    updateUndoButton();
+  }
+
+  function recordUndo() {
+    closeTypingGroup();
+    appendUndoSnapshot(captureEditorSnapshot());
+  }
+
+  function beforeTextInput(event) {
+    if (!state.editable || event.inputType?.startsWith("history")) return;
+    if (!state.typingGroupActive) {
+      appendUndoSnapshot(captureEditorSnapshot());
+      state.typingGroupActive = true;
+    }
+    if (state.typingGroupTimer) window.clearTimeout(state.typingGroupTimer);
+  }
+
+  function afterTextInput() {
+    if (!state.editable) return;
+    if (state.typingGroupTimer) window.clearTimeout(state.typingGroupTimer);
+    state.typingGroupTimer = window.setTimeout(closeTypingGroup, 700);
+    markDirty();
+  }
+
+  function undoEdit() {
+    closeTypingGroup();
+    state.selectUndoSnapshot = null;
+    const snapshot = state.undoStack.pop();
+    if (!snapshot) {
+      updateUndoButton();
+      return;
+    }
+    state.content = snapshot.content;
+    state.lastFocusedParagraphId = snapshot.focus?.paragraphId || null;
+    byId("song-title").value = state.content.title;
+    byId("song-author").value = state.content.author;
+    byId("editor-title").textContent = state.content.title || "Untitled song";
+    byId("detail-title").textContent = state.content.title || "Untitled song";
+    byId("detail-author").textContent = state.content.author || "Author not listed";
+    byId("detail-slides").textContent = String(state.content.slides.length);
+    renderSlides(state.content);
+    updateUndoButton();
+    showMessage("Last edit undone.");
+    markDirty();
+    if (snapshot.focus) {
+      window.requestAnimationFrame(() => {
+        let target = snapshot.focus.id ? byId(snapshot.focus.id) : null;
+        if (snapshot.focus.paragraphId) {
+          const row = Array.from(
+            byId("slides-editor").querySelectorAll(".paragraph-row")
+          ).find((item) => item.dataset.paragraphId === snapshot.focus.paragraphId);
+          target = row?.querySelector(snapshot.focus.control) || null;
+        }
+        if (!target || target.disabled) return;
+        target.focus();
+        if (
+          Number.isInteger(snapshot.focus.start)
+          && typeof target.setSelectionRange === "function"
+        ) {
+          target.setSelectionRange(snapshot.focus.start, snapshot.focus.end);
+        }
+      });
+    }
   }
 
   function renderQueue() {
@@ -84,7 +194,7 @@
     }
   }
 
-  function createParagraphRow(paragraph, index, paragraphCount) {
+  function createParagraphRow(paragraph, index) {
     const row = document.createElement("div");
     row.className = "paragraph-row";
     row.dataset.paragraphId = paragraph.id;
@@ -103,52 +213,49 @@
     textarea.setAttribute("aria-label", paragraph.kind === "label" ? "Section label text" : "Lyric text");
     const actions = document.createElement("div");
     actions.className = "paragraph-actions";
-    for (const [label, delta, accessible] of [
-      ["↑", -1, "Move paragraph up"],
-      ["↓", 1, "Move paragraph down"],
-    ]) {
-      const move = document.createElement("button");
-      move.type = "button";
-      move.textContent = label;
-      move.setAttribute("aria-label", accessible);
-      move.disabled = !state.editable || index + delta < 0 || index + delta >= paragraphCount;
-      move.addEventListener("click", () => {
-        const current = readContentFromEditor();
-        const cardIndex = Array.from(byId("slides-editor").querySelectorAll(".slide-card"))
-          .indexOf(row.closest(".slide-card"));
-        const paragraphs = current.slides[cardIndex].paragraphs;
-        const [moved] = paragraphs.splice(index, 1);
-        paragraphs.splice(index + delta, 0, moved);
-        state.content = current;
-        renderSlides(current);
-        markDirty();
-      });
-      actions.append(move);
-    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "remove-paragraph";
     remove.textContent = "×";
     remove.setAttribute("aria-label", "Remove paragraph");
     actions.append(remove);
+    kind.addEventListener("focus", () => {
+      state.selectUndoSnapshot = captureEditorSnapshot();
+    });
     kind.addEventListener("change", () => {
+      if (state.selectUndoSnapshot) {
+        closeTypingGroup();
+        appendUndoSnapshot(state.selectUndoSnapshot);
+      }
+      state.selectUndoSnapshot = captureEditorSnapshot();
+      paragraph.kind = kind.value;
       textarea.setAttribute("aria-label", kind.value === "label" ? "Section label text" : "Lyric text");
       markDirty();
     });
-    textarea.addEventListener("input", markDirty);
+    kind.addEventListener("blur", () => { state.selectUndoSnapshot = null; });
+    row.addEventListener("focusin", () => {
+      state.lastFocusedParagraphId = paragraph.id;
+    });
+    textarea.addEventListener("beforeinput", beforeTextInput);
+    textarea.addEventListener("input", afterTextInput);
     remove.addEventListener("click", () => {
-      const card = row.closest(".slide-card");
-      row.remove();
-      if (!card.querySelector(".paragraph-row")) {
-        card.remove();
-        if (!byId("slides-editor").querySelector(".slide-card")) {
-          addSlide();
-        } else {
-          const current = readContentFromEditor();
-          state.content = current;
-          renderSlides(current);
-        }
+      recordUndo();
+      const current = readContentFromEditor();
+      const slideIndex = Array.from(
+        byId("slides-editor").querySelectorAll(".slide-card")
+      ).indexOf(row.closest(".slide-card"));
+      current.slides[slideIndex].paragraphs.splice(index, 1);
+      if (!current.slides[slideIndex].paragraphs.length) {
+        current.slides.splice(slideIndex, 1);
       }
+      if (!current.slides.length) {
+        current.slides.push({
+          id: makeId(),
+          paragraphs: [{ id: makeId(), kind: "text", text: "" }],
+        });
+      }
+      state.content = current;
+      renderSlides(current);
       markDirty();
     });
     row.append(kind, textarea, actions);
@@ -168,6 +275,32 @@
         })),
       })),
     };
+  }
+
+  function selectedParagraphLocation() {
+    let row = document.activeElement?.closest?.(".paragraph-row");
+    if (!row && state.lastFocusedParagraphId) {
+      row = Array.from(
+        byId("slides-editor").querySelectorAll(".paragraph-row")
+      ).find((item) => item.dataset.paragraphId === state.lastFocusedParagraphId);
+    }
+    if (!row) return null;
+    const cards = Array.from(byId("slides-editor").querySelectorAll(".slide-card"));
+    const slideIndex = cards.indexOf(row.closest(".slide-card"));
+    const paragraphIndex = Array.from(
+      row.parentElement.querySelectorAll(".paragraph-row")
+    ).indexOf(row);
+    return slideIndex < 0 || paragraphIndex < 0
+      ? null
+      : { slideIndex, paragraphIndex };
+  }
+
+  function focusParagraph(paragraphId) {
+    const row = Array.from(
+      byId("slides-editor").querySelectorAll(".paragraph-row")
+    ).find((item) => item.dataset.paragraphId === paragraphId);
+    const textarea = row?.querySelector("textarea");
+    if (textarea) textarea.focus();
   }
 
   function renderSlides(content) {
@@ -194,6 +327,7 @@
         button.setAttribute("aria-label", accessible);
         button.disabled = !state.editable || index + delta < 0 || index + delta >= content.slides.length;
         button.addEventListener("click", () => {
+          recordUndo();
           const current = readContentFromEditor();
           const [moved] = current.slides.splice(index, 1);
           current.slides.splice(index + delta, 0, moved);
@@ -209,6 +343,7 @@
       removeSlide.setAttribute("aria-label", `Remove slide ${index + 1}`);
       removeSlide.disabled = !state.editable || content.slides.length === 1;
       removeSlide.addEventListener("click", () => {
+        recordUndo();
         const current = readContentFromEditor();
         current.slides.splice(index, 1);
         state.content = current;
@@ -220,9 +355,7 @@
       const paragraphs = document.createElement("div");
       paragraphs.className = "paragraph-list";
       slide.paragraphs.forEach((paragraph, paragraphIndex) =>
-        paragraphs.append(
-          createParagraphRow(paragraph, paragraphIndex, slide.paragraphs.length)
-        )
+        paragraphs.append(createParagraphRow(paragraph, paragraphIndex))
       );
       card.append(header, paragraphs);
       editor.append(card);
@@ -242,6 +375,11 @@
       state.version = result.version;
       state.content = result.content;
       state.editable = ["assigned", "in_progress", "changes_requested"].includes(result.status);
+      closeTypingGroup();
+      state.undoStack = [];
+      state.lastFocusedParagraphId = null;
+      state.selectUndoSnapshot = null;
+      updateUndoButton();
       byId("editor-empty").hidden = true;
       byId("editor-content").hidden = false;
       byId("empty-details").hidden = true;
@@ -267,33 +405,48 @@
   }
 
   function addParagraph(kind) {
+    const location = selectedParagraphLocation();
+    recordUndo();
     const current = readContentFromEditor();
     if (!current.slides.length) current.slides.push({ id: makeId(), paragraphs: [] });
-    current.slides[current.slides.length - 1].paragraphs.push({
+    const paragraph = {
       id: makeId(),
       kind,
       text: "",
-    });
+    };
+    if (location && current.slides[location.slideIndex]) {
+      current.slides[location.slideIndex].paragraphs.splice(
+        location.paragraphIndex + 1,
+        0,
+        paragraph
+      );
+    } else {
+      current.slides[current.slides.length - 1].paragraphs.push(paragraph);
+    }
     state.content = current;
     renderSlides(current);
     markDirty();
-    const rows = byId("slides-editor").querySelectorAll(".paragraph-row textarea");
-    rows[rows.length - 1].focus();
+    focusParagraph(paragraph.id);
   }
 
   function addSlide() {
+    const location = selectedParagraphLocation();
+    recordUndo();
     const current = byId("slides-editor").querySelector(".slide-card")
       ? readContentFromEditor()
       : { title: byId("song-title").value, author: byId("song-author").value, slides: [] };
-    current.slides.push({
+    const slide = {
       id: makeId(),
       paragraphs: [{ id: makeId(), kind: "text", text: "" }],
-    });
+    };
+    const insertIndex = location
+      ? location.slideIndex + 1
+      : current.slides.length;
+    current.slides.splice(insertIndex, 0, slide);
     state.content = current;
     renderSlides(current);
     markDirty();
-    const rows = byId("slides-editor").querySelectorAll(".paragraph-row textarea");
-    rows[rows.length - 1].focus();
+    focusParagraph(slide.paragraphs[0].id);
   }
 
   async function saveDraft() {
@@ -343,6 +496,7 @@
       });
       showMessage("Submitted for administrator review.");
       state.editable = false;
+      updateUndoButton();
       byId("detail-status").textContent = statusLabels[result.status];
       byId("detail-progress").textContent = "Awaiting review";
       for (const id of ["song-title", "song-author", "add-line", "add-label", "add-slide", "save-draft", "submit-review"]) {
@@ -380,16 +534,25 @@
   byId("add-line").addEventListener("click", () => addParagraph("text"));
   byId("add-label").addEventListener("click", () => addParagraph("label"));
   byId("add-slide").addEventListener("click", addSlide);
+  byId("undo-edit").addEventListener("click", undoEdit);
+  byId("editor-pane").addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
+      event.preventDefault();
+      undoEdit();
+    }
+  });
   byId("save-draft").addEventListener("click", saveDraft);
   byId("submit-review").addEventListener("click", submitForReview);
+  byId("song-title").addEventListener("beforeinput", beforeTextInput);
   byId("song-title").addEventListener("input", () => {
     byId("editor-title").textContent = byId("song-title").value || "Untitled song";
     byId("detail-title").textContent = byId("song-title").value || "Untitled song";
-    markDirty();
+    afterTextInput();
   });
+  byId("song-author").addEventListener("beforeinput", beforeTextInput);
   byId("song-author").addEventListener("input", () => {
     byId("detail-author").textContent = byId("song-author").value || "Author not listed";
-    markDirty();
+    afterTextInput();
   });
   refreshQueue();
 })();

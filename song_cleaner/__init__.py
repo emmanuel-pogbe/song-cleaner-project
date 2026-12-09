@@ -36,7 +36,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         "USERS_DB_PATH",
         "SONGS_DB_PATH",
         "SONGWORDS_DB_PATH",
-        "ADMIN_LOGIN_NUMBER",
+        "ADMIN_USERNAME",
         "ADMIN_INITIAL_PASSWORD",
     )
     missing = [key for key in required if not app.config.get(key)]
@@ -73,7 +73,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     )
     initialize_users_db(
         app.config["USERS_DB_PATH"],
-        app.config["ADMIN_LOGIN_NUMBER"],
+        app.config["ADMIN_USERNAME"],
         app.config["ADMIN_INITIAL_PASSWORD"],
     )
     seed_workflow_rows(

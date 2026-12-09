@@ -9,12 +9,12 @@
     {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
     <form method="post" action="{{ url_for('login_post') }}">
       <input type="hidden" name="csrf_token" value="{{ session.get('_csrf_token', '') }}">
-      <label for="login-number">Login number</label>
-      <input id="login-number" name="login_number" type="text" inputmode="numeric"
-             autocomplete="username" required pattern="[0-9]+" maxlength="32" autofocus>
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username"
+             required pattern="[A-Za-z0-9]{4,32}" minlength="4" maxlength="32" autofocus>
       <label for="password">Password</label>
       <input id="password" name="password" type="password"
-             autocomplete="current-password" required>
+             autocomplete="current-password" required minlength="4">
       <button class="primary wide" type="submit">Sign in</button>
     </form>
   </section>

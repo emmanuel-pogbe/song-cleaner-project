@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Mapping
 from dotenv import load_dotenv
@@ -19,30 +20,40 @@ def load_config(environ: Mapping[str, str] | None = None) -> dict[str, object]:
         "USERS_DB_PATH": "USERS_DB_PATH",
         "SONGS_DB_PATH": "SONGS_DB_PATH",
         "SONGWORDS_DB_PATH": "SONGWORDS_DB_PATH",
-        "ADMIN_LOGIN_NUMBER": "ADMIN_LOGIN_NUMBER",
+        "ADMIN_USERNAME": "ADMIN_USERNAME",
         "ADMIN_INITIAL_PASSWORD": "ADMIN_INITIAL_PASSWORD",
     }
-    missing = [env_name for env_name in names.values() if not env.get(env_name)]
+    admin_username = env.get("ADMIN_USERNAME") or env.get("ADMIN_LOGIN_NUMBER")
+    missing = [
+        env_name
+        for key, env_name in names.items()
+        if key != "ADMIN_USERNAME" and not env.get(env_name)
+    ]
+    if not admin_username:
+        missing.append("ADMIN_USERNAME")
     if missing:
         raise ConfigError(
             "Set the required environment variables: " + ", ".join(missing)
         )
-    if len(env["FLASK_SECRET_KEY"]) < 3:
+    if len(env["FLASK_SECRET_KEY"]) < 32:
         raise ConfigError("FLASK_SECRET_KEY must contain at least 32 characters.")
-    login_number = env["ADMIN_LOGIN_NUMBER"]
-    if not login_number.isdigit():
-        raise ConfigError("ADMIN_LOGIN_NUMBER must contain only digits.")
-    if len(env["ADMIN_INITIAL_PASSWORD"]) < 3:
-        raise ConfigError("ADMIN_INITIAL_PASSWORD must be at least 12 characters.")
+    if not re.fullmatch(r"[A-Za-z0-9]{4,32}", admin_username):
+        raise ConfigError(
+            "ADMIN_USERNAME must be 4 to 32 alphanumeric characters."
+        )
+    if len(env["ADMIN_INITIAL_PASSWORD"]) < 4:
+        raise ConfigError("ADMIN_INITIAL_PASSWORD must be at least 4 characters.")
 
     app_env = env.get("APP_ENV", "development").lower()
     secure_cookie = _bool(env.get("SESSION_COOKIE_SECURE", "true" if app_env == "production" else "false"))
-    config: dict[str, object] = {
-        key: str(Path(env[value]).expanduser().resolve())
-        if key.endswith("_PATH")
-        else env[value]
-        for key, value in names.items()
-    }
+    config: dict[str, object] = {}
+    for key, value in names.items():
+        if key == "ADMIN_USERNAME":
+            config[key] = admin_username
+        elif key.endswith("_PATH"):
+            config[key] = str(Path(env[value]).expanduser().resolve())
+        else:
+            config[key] = env[value]
     config.update(
         APP_ENV=app_env,
         DEBUG=_bool(env.get("FLASK_DEBUG", "false")),

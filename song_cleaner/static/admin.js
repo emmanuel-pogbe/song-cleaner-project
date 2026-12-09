@@ -88,7 +88,7 @@
         const title = document.createElement("strong");
         title.textContent = review.title || `Song ${review.song_id}`;
         const meta = document.createElement("small");
-        meta.textContent = `Editor ${review.editor_login} · ${new Date(review.submitted_at).toLocaleString()}`;
+        meta.textContent = `Editor ${review.editor_username} · ${new Date(review.submitted_at).toLocaleString()}`;
         button.append(title, meta);
         button.addEventListener("click", () => loadReview(review.review_id));
         list.append(button);
@@ -124,7 +124,7 @@
       byId("review-empty").hidden = true;
       byId("review-content").hidden = false;
       byId("review-title").textContent = result.submitted.title || `Song ${result.song_id}`;
-      byId("review-byline").textContent = `Song ${result.song_id} · Submitted by ${result.editor_login} · ${new Date(result.submitted_at).toLocaleString()}`;
+      byId("review-byline").textContent = `Song ${result.song_id} · Submitted by ${result.editor_username} · ${new Date(result.submitted_at).toLocaleString()}`;
       byId("review-title-input").value = result.submitted.title || "";
       byId("review-author-input").value = result.submitted.author || "";
       appendPreview(byId("review-original"), result.original);
@@ -167,7 +167,7 @@
         const row = document.createElement("div");
         row.className = "user-row";
         const label = document.createElement("span");
-        label.textContent = `Editor ${user.login_number}`;
+        label.textContent = `Editor ${user.username}`;
         const status = document.createElement("span");
         status.className = "muted";
         status.textContent = user.active ? "Active" : "Inactive";
@@ -210,7 +210,7 @@
         const row = document.createElement("div");
         row.className = "user-row";
         const label = document.createElement("span");
-        label.textContent = `${assignment.title || `Song ${assignment.song_id}`} · Editor ${assignment.editor_login} · ${assignment.status.replaceAll("_", " ")}`;
+        label.textContent = `${assignment.title || `Song ${assignment.song_id}`} · Editor ${assignment.editor_username} · ${assignment.status.replaceAll("_", " ")}`;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "secondary";
@@ -247,12 +247,12 @@
       const result = await api("/api/admin/users", {
         method: "POST",
         body: JSON.stringify({
-          login_number: data.get("login_number"),
+          username: data.get("username"),
           password: data.get("password"),
         }),
       });
       form.reset();
-      setMessage("users-message", `Created editor account ${result.user.login_number}. Share the initial password securely.`);
+      setMessage("users-message", `Created editor account ${result.user.username}. Share the initial password securely.`);
       await loadUsers();
     } catch (error) {
       setMessage("users-message", error.message, true);

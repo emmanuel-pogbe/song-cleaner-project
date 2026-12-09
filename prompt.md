@@ -49,11 +49,12 @@ Read-only inspection of both databases must be possible without changing source 
 
 ### Authentication and roles
 
-- Provide a login screen using a numeric login number and password; provide logout.
+- Provide username/password login and logout. Usernames must be 4-32 alphanumeric characters; passwords must be at least 4 characters and may be alphanumeric.
 - Store password hashes, never plaintext passwords. Use a current password-hashing implementation from a maintained library (Werkzeug's supported password hashing helpers are acceptable).
 - Support `admin` and `editor` roles. Protect every administrative endpoint and page with server-side authorization; hiding UI controls is not authorization.
 - Seed the initial admin idempotently on first initialization. Do not overwrite an existing admin password on every application restart.
-- Admins can create, activate/deactivate, and inspect numbered editor accounts. Account creation accepts the assigned login number and initial password; hash the password before storage.
+- Admins can create, activate/deactivate, and inspect editor accounts. Account creation accepts a username and initial password; hash the password before storage.
+- Migrate existing `Users.db` account identifiers from `login_number` to `username` without changing account IDs, password hashes, roles, or activity state. Keep the legacy `ADMIN_LOGIN_NUMBER` environment variable as a compatibility fallback while documenting `ADMIN_USERNAME` as canonical.
 - Apply CSRF protection to state-changing browser actions. Use secure, HTTP-only, same-site session cookies and enforce HTTPS in production.
 - Do not add self-service registration or expose credentials, hashes, session identifiers, or sensitive configuration in responses or logs.
 
@@ -83,6 +84,9 @@ Represent content as structured paragraphs grouped into slides, not as user-auth
 - Editing a paragraph's text and a section label (e.g. Verse 1 or Chorus 1).
 - Adding, removing, and reordering paragraphs and slides.
 - A clear distinction between a new line/paragraph on the current slide and a new slide.
+- Insert a new line or section label directly after the currently focused paragraph; insert a new slide immediately after the slide containing the focused paragraph. Append only when no paragraph is selected.
+- Provide an Undo button beside the editing toolbar actions and support Ctrl+Z (Cmd+Z on macOS) for editor changes, including typing, metadata edits, and structural changes. Group consecutive typing into a single undo step.
+- Do not show redundant paragraph up/down controls; use focused insertion and Undo to keep editing predictable. Disabled controls must use a non-loading disabled cursor.
 - Multiple paragraphs on one slide, including a translated line on the next paragraph without an intervening slide marker.
 - A preview/list of slide contents similar in spirit to EasyWorship's left-hand slide list.
 - Editing title and author, and entering translation text manually.
@@ -119,7 +123,7 @@ Important behavior:
 
 Create and maintain a separate SQLite schema for application workflow data. Use idempotent schema initialization/migrations and foreign keys where applicable. Keep this data separate from both EasyWorship database files. A reasonable normalized design should include:
 
-- `users`: numeric login identifier, password hash, role, active flag, and created/updated timestamps.
+- `users`: alphanumeric username, password hash, role, active flag, and created/updated timestamps.
 - `batches`: claimant, requested size, state, and timestamps.
 - `song_workflow`: EasyWorship `song.rowid`, current status, assigned editor/batch, assignment/submission/update timestamps, and optimistic version.
 - `drafts`: song ID, editor, serialized structured content, original/source version reference, edited metadata, saved timestamp, and draft version.
@@ -137,7 +141,7 @@ Implement browser-facing Flask routes and JSON endpoints using consistent valida
 | Method | Path | Access | Behavior |
 |---|---|---|---|
 | `GET` | `/login` | Public | Render login form. |
-| `POST` | `/login` | Public | Authenticate numeric login and password; use a generic failure message. |
+| `POST` | `/login` | Public | Authenticate username and password; use a generic failure message. |
 | `POST` | `/logout` | Authenticated | Invalidate session. |
 | `GET` | `/` | Editor/admin | Render role-appropriate dashboard. |
 | `GET` | `/api/me` | Authenticated | Return current user's safe profile and role. |
@@ -152,7 +156,7 @@ Implement browser-facing Flask routes and JSON endpoints using consistent valida
 | `GET` | `/api/admin/reviews/<song_id>` | Admin | Return original and submitted versions for review. |
 | `POST` | `/api/admin/reviews/<song_id>/approve` | Admin | Apply the submitted draft to both EasyWorship databases and record approval. |
 | `POST` | `/api/admin/reviews/<song_id>/changes` | Admin | Return work to its assigned editor with required feedback. |
-| `POST` | `/api/admin/users` | Admin | Create a numbered editor account and hash its password. |
+| `POST` | `/api/admin/users` | Admin | Create an editor account with a username and hash its password. |
 | `GET` | `/api/admin/users` | Admin | List safe account details only. |
 | `PATCH` | `/api/admin/users/<user_id>` | Admin | Activate/deactivate an editor account. |
 | `GET` | `/api/admin/export/databases.zip` | Admin | Download consistent snapshots of the two EasyWorship DB files. |
@@ -171,8 +175,8 @@ Required:
 - `USERS_DB_PATH` — writable mounted path for user/workflow data; production example `/var/lib/song-cleaner/Users.db`.
 - `SONGS_DB_PATH` — mounted EasyWorship database path; production example `/var/lib/song-cleaner/Songs.db`.
 - `SONGWORDS_DB_PATH` — mounted EasyWorship words database path; production example `/var/lib/song-cleaner/SongWords.db`.
-- `ADMIN_LOGIN_NUMBER` — initial admin's numeric login identifier.
-- `ADMIN_INITIAL_PASSWORD` — initial admin password, used only for idempotent bootstrap.
+- `ADMIN_USERNAME` — initial admin's 4-32-character alphanumeric username. `ADMIN_LOGIN_NUMBER` may be accepted as a deprecated compatibility fallback.
+- `ADMIN_INITIAL_PASSWORD` — initial admin password (minimum 4 characters), used only for idempotent bootstrap.
 
 Document and provide safe defaults for operational settings such as `FLASK_DEBUG` (false in production), `HOST` (`0.0.0.0` in a container), `PORT`, `SESSION_COOKIE_SECURE` (true behind HTTPS), `TRUSTED_HOSTS`, and optional backup/snapshot directory. Do not silently substitute sample database paths in production. Fail fast with an actionable message for missing secrets, missing database files, invalid schemas, or unusable mounted directories.
 
@@ -248,7 +252,7 @@ The implementation is complete only when all of the following are demonstrated:
 2. Login uses stored hashes, public registration is absent, inactive users cannot log in, and admin routes reject editor sessions.
 3. Two concurrent users cannot claim the same song; only batch sizes 10, 20, and 30 are accepted.
 4. An editor can save a draft, leave, log in again, continue, and submit; source databases remain byte-for-byte unchanged before approval.
-5. The editor can add a paragraph on the current slide without creating a slide boundary and can explicitly add a new slide.
+5. The editor can add a paragraph/label after the selected paragraph and a new slide after the selected slide. Ctrl+Z and the Undo button restore recent text, metadata, and structural edits.
 6. RTF tests cover: two paragraphs on one slide; slide markers; hidden labels; quotes, braces, backslashes, Unicode/non-ASCII text; empty content; and the representative examples in `RTF_PARSER.md`.
 7. `slide_uids` count equals the resulting slide count; `slide_layout_revisions` is exactly `8 * slide_count` bytes; `slide_revisions` remains exactly one 8-byte value, matching the supplied database samples. Verify values and encodings against fixtures.
 8. A successful admin approval updates the correct `word` row by `song_id`, updates supported metadata on the matching `song.rowid`, sets `presentation_id` to zero, advances revisions, and leaves song identity UIDs unchanged.

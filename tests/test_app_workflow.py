@@ -16,6 +16,7 @@ from song_cleaner.db import (
     approve_source_update,
     connect_users,
     connect_songs,
+    initialize_users_db,
     load_source_song,
 )
 from song_cleaner.workflow import claim_batch, create_editor
@@ -61,7 +62,7 @@ class AppWorkflowTests(unittest.TestCase):
                 "USERS_DB_PATH": str(self.users),
                 "SONGS_DB_PATH": str(self.songs),
                 "SONGWORDS_DB_PATH": str(self.words),
-                "ADMIN_LOGIN_NUMBER": "900000",
+                "ADMIN_USERNAME": "Admin900",
                 "ADMIN_INITIAL_PASSWORD": "initial-test-password",
                 "APP_ENV": "test",
                 "HOST": "127.0.0.1",
@@ -163,13 +164,13 @@ class AppWorkflowTests(unittest.TestCase):
             raise AssertionError(f"No CSRF token in response for {path}")
         return match.group(1).decode()
 
-    def login(self, client, login_number, password):
+    def login(self, client, username, password):
         token = self.csrf(client, "/login")
         response = client.post(
             "/login",
             data={
                 "csrf_token": token,
-                "login_number": login_number,
+                "username": username,
                 "password": password,
             },
             follow_redirects=True,
@@ -180,22 +181,22 @@ class AppWorkflowTests(unittest.TestCase):
         before_songs = hashlib.sha256(self.songs.read_bytes()).hexdigest()
         before_words = hashlib.sha256(self.words.read_bytes()).hexdigest()
         admin_token = self.csrf(self.admin, "/login")
-        self.login(self.admin, "900000", "initial-test-password")
+        self.login(self.admin, "Admin900", "initial-test-password")
         admin_token = self.csrf(self.admin, "/admin")
         response = self.admin.post(
             "/api/admin/users",
-            json={"login_number": "12345", "password": "editor-test-password"},
+            json={"username": "Editor123", "password": "pass4"},
             headers={"X-CSRF-Token": admin_token},
         )
         self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
         editor = self.app.test_client()
-        self.login(editor, "12345", "editor-test-password")
+        self.login(editor, "Editor123", "pass4")
         editor_token = self.csrf(editor, "/")
 
         conn = connect_users(str(self.users))
         try:
             editor_id = conn.execute(
-                "SELECT id FROM users WHERE login_number = '12345'"
+                "SELECT id FROM users WHERE username = 'Editor123'"
             ).fetchone()["id"]
             conn.execute(
                 """UPDATE song_workflow SET status = 'assigned', assigned_user_id = ?,
@@ -306,10 +307,14 @@ class AppWorkflowTests(unittest.TestCase):
     def test_concurrent_claims_never_overlap(self):
         with connect_users(str(self.users)) as conn:
             admin_id = conn.execute(
-                "SELECT id FROM users WHERE login_number = '900000'"
+                "SELECT id FROM users WHERE username = 'Admin900'"
             ).fetchone()["id"]
-        first = create_editor(str(self.users), admin_id, "111", "first-editor-password")
-        second = create_editor(str(self.users), admin_id, "222", "second-editor-password")
+        first = create_editor(
+            str(self.users), admin_id, "Editor111", "first-editor-password"
+        )
+        second = create_editor(
+            str(self.users), admin_id, "Editor222", "second-editor-password"
+        )
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [
                 pool.submit(
@@ -338,10 +343,10 @@ class AppWorkflowTests(unittest.TestCase):
     def test_login_requires_csrf_and_admin_endpoints_require_role(self):
         response = self.admin.post(
             "/login",
-            data={"login_number": "900000", "password": "initial-test-password"},
+            data={"username": "Admin900", "password": "initial-test-password"},
         )
         self.assertEqual(response.status_code, 400)
-        self.login(self.admin, "900000", "initial-test-password")
+        self.login(self.admin, "Admin900", "initial-test-password")
         response = self.admin.get("/api/admin/stats")
         self.assertEqual(response.status_code, 200)
         response = self.admin.get("/api/admin/export/databases.zip")
@@ -355,7 +360,7 @@ class AppWorkflowTests(unittest.TestCase):
         source = load_source_song(str(self.songs), str(self.words), 3164)
         with connect_users(str(self.users)) as conn:
             admin_id = conn.execute(
-                "SELECT id FROM users WHERE login_number = '900000'"
+                "SELECT id FROM users WHERE username = 'Admin900'"
             ).fetchone()["id"]
             conn.execute(
                 """UPDATE song_workflow SET status = 'in_review',
@@ -406,20 +411,33 @@ class AppWorkflowTests(unittest.TestCase):
         self.assertEqual(decision, "submitted")
 
     def test_admin_inventory_release_and_editor_deactivation(self):
-        self.login(self.admin, "900000", "initial-test-password")
+        self.login(self.admin, "Admin900", "initial-test-password")
         admin_token = self.csrf(self.admin, "/admin")
+        for username in ("abc", "Editor-123"):
+            response = self.admin.post(
+                "/api/admin/users",
+                json={"username": username, "password": "pass4"},
+                headers={"X-CSRF-Token": admin_token},
+            )
+            self.assertEqual(response.status_code, 422)
         response = self.admin.post(
             "/api/admin/users",
-            json={"login_number": "12345", "password": "editor-test-password"},
+            json={"username": "Editor123", "password": "abc"},
+            headers={"X-CSRF-Token": admin_token},
+        )
+        self.assertEqual(response.status_code, 422)
+        response = self.admin.post(
+            "/api/admin/users",
+            json={"username": "Editor123", "password": "pass4"},
             headers={"X-CSRF-Token": admin_token},
         )
         self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
         editor = self.app.test_client()
-        self.login(editor, "12345", "editor-test-password")
+        self.login(editor, "Editor123", "pass4")
 
         with connect_users(str(self.users)) as conn:
             editor_id = conn.execute(
-                "SELECT id FROM users WHERE login_number = '12345'"
+                "SELECT id FROM users WHERE username = 'Editor123'"
             ).fetchone()["id"]
             conn.execute(
                 """UPDATE song_workflow SET status = 'in_progress',
@@ -470,6 +488,42 @@ class AppWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         self.assertEqual(editor.get("/api/me").status_code, 401)
+
+    def test_existing_users_db_login_number_column_is_migrated(self):
+        legacy_path = Path(self.temporary.name) / "LegacyUsers.db"
+        legacy = sqlite3.connect(legacy_path)
+        legacy.execute(
+            """CREATE TABLE users (
+                   id INTEGER PRIMARY KEY,
+                   login_number TEXT NOT NULL UNIQUE,
+                   password_hash TEXT NOT NULL,
+                   role TEXT NOT NULL,
+                   active INTEGER NOT NULL,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL
+               )"""
+        )
+        legacy.execute(
+            """INSERT INTO users
+               (login_number, password_hash, role, active, created_at, updated_at)
+               VALUES ('LegacyEditor1', 'legacy-hash', 'editor', 1, 'now', 'now')"""
+        )
+        legacy.commit()
+        legacy.close()
+
+        initialize_users_db(str(legacy_path), "NewAdmin1", "AdminPass4")
+
+        with connect_users(str(legacy_path)) as conn:
+            columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(users)")
+            }
+            legacy_editor = conn.execute(
+                """SELECT username, password_hash FROM users
+                   WHERE username = 'LegacyEditor1'"""
+            ).fetchone()
+        self.assertIn("username", columns)
+        self.assertNotIn("login_number", columns)
+        self.assertEqual(legacy_editor["password_hash"], "legacy-hash")
 
 
 if __name__ == "__main__":

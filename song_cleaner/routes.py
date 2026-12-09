@@ -72,7 +72,7 @@ def _api_user() -> dict[str, Any] | None:
     users_path = current_app.config["USERS_DB_PATH"]
     with connect_users(users_path) as conn:
         user = conn.execute(
-            """SELECT id, login_number, role, active FROM users WHERE id = ?""",
+            """SELECT id, username, role, active FROM users WHERE id = ?""",
             (int(user_id),),
         ).fetchone()
     if user is None or not user["active"]:
@@ -80,7 +80,7 @@ def _api_user() -> dict[str, Any] | None:
         return None
     return {
         "id": int(user["id"]),
-        "login_number": user["login_number"],
+        "username": user["username"],
         "role": user["role"],
     }
 
@@ -128,19 +128,19 @@ def register_routes(app: Flask) -> None:
 
     @app.post("/login")
     def login_post():
-        login_number = request.form.get("login_number", "").strip()
+        username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         users_path, _, _, _ = _settings()
-        user = authenticate(users_path, login_number, password)
+        user = authenticate(users_path, username, password)
         if user is None:
             session.setdefault("_csrf_token", secrets.token_urlsafe(32))
             return render_template(
-                "login.html", error="Login number or password is incorrect."
+                "login.html", error="Username or password is incorrect."
             ), 401
         session.clear()
         session.update(
             user_id=user["id"],
-            login_number=user["login_number"],
+            username=user["username"],
             role=user["role"],
             _csrf_token=secrets.token_urlsafe(32),
         )
@@ -398,7 +398,7 @@ def register_routes(app: Flask) -> None:
             result = create_editor(
                 users_path,
                 int(session["user_id"]),
-                body.get("login_number"),
+                body.get("username"),
                 body.get("password"),
             )
         except WorkflowError as error:

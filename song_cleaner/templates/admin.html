@@ -4,7 +4,7 @@
 <header class="topbar">
   <a class="brand" href="/">Song Cleaner</a>
   <div class="topbar-right">
-    <span class="user-pill">Admin {{ user.login_number }}</span>
+    <span class="user-pill">Admin {{ user.username }}</span>
     <a class="quiet-link" href="{{ url_for('export_databases') }}">Download databases</a>
     <form method="post" action="{{ url_for('logout') }}">
       <input type="hidden" name="csrf_token" value="{{ session.get('_csrf_token', '') }}">
@@ -103,8 +103,8 @@
       <div><p class="eyebrow">ACCESS</p><h2>Editor accounts</h2></div>
     </div>
     <form id="create-user-form" class="create-user-form">
-      <label>Login number<input name="login_number" inputmode="numeric" pattern="[0-9]+" required maxlength="32"></label>
-      <label>Initial password<input name="password" type="password" minlength="12" required autocomplete="new-password"></label>
+      <label>Username<input name="username" pattern="[A-Za-z0-9]{4,32}" minlength="4" required maxlength="32" autocomplete="username"></label>
+      <label>Initial password<input name="password" type="password" minlength="4" required autocomplete="new-password"></label>
       <button class="primary" type="submit">Create editor</button>
     </form>
     <p id="users-message" class="muted small" aria-live="polite"></p>

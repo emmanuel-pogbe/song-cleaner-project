@@ -20,7 +20,7 @@ $env:FLASK_SECRET_KEY = (python -c "import secrets; print(secrets.token_hex(32))
 $env:USERS_DB_PATH = (Join-Path $PWD "var\Users.db")
 $env:SONGS_DB_PATH = (Join-Path $PWD "backup\Songs.db")
 $env:SONGWORDS_DB_PATH = (Join-Path $PWD "backup\SongWords.db")
-$env:ADMIN_LOGIN_NUMBER = "900000"
+$env:ADMIN_USERNAME = "Admin900"
 $env:ADMIN_INITIAL_PASSWORD = "Replace-this-with-a-long-password"
 $env:APP_ENV = "development"
 $env:SESSION_COOKIE_SECURE = "false"
@@ -29,11 +29,13 @@ python main.py
 
 Open `http://127.0.0.1:8000`. The development server is not suitable for production. The sample EasyWorship databases are ignored by Git and should be treated as test inputs; run approval tests against copies only.
 
-The initial admin is created in `Users.db` on the first startup. Later starts do not replace that account's password. Admins can create editor accounts from the admin dashboard; passwords should be shared with users securely.
+The initial admin is created in `Users.db` on the first startup. Later starts do not replace that account's password. Usernames must be 4-32 alphanumeric characters; passwords must be at least 4 characters. Admins can create editor accounts from the admin dashboard; passwords should be shared with users securely.
+
+On startup, existing `Users.db` files are migrated from the legacy `login_number` column to `username` without changing account IDs, password hashes, roles, or active status. Back up `Users.db` before upgrading.
 
 ## Configuration
 
-Copy `.env.example` into a protected deployment environment and set unique values. The application reads environment variables directly; it does not load `.env` files itself.
+Copy `.env.example` into a protected deployment environment and set unique values. The application loads `.env` when present; environment variables already set by the process take precedence.
 
 | Variable | Required | Purpose |
 |---|---:|---|
@@ -41,8 +43,8 @@ Copy `.env.example` into a protected deployment environment and set unique value
 | `USERS_DB_PATH` | Yes | Persistent app database for users, assignments, drafts, reviews, and audit history. |
 | `SONGS_DB_PATH` | Yes | Path to the EasyWorship song database. |
 | `SONGWORDS_DB_PATH` | Yes | Path to the matching EasyWorship lyrics database. |
-| `ADMIN_LOGIN_NUMBER` | Yes | Numeric login for the first admin. |
-| `ADMIN_INITIAL_PASSWORD` | Yes | Initial password used only if that admin does not already exist; minimum 12 characters. |
+| `ADMIN_USERNAME` | Yes | Initial admin username; 4-32 alphanumeric characters. The deprecated `ADMIN_LOGIN_NUMBER` name remains accepted as a compatibility fallback. |
+| `ADMIN_INITIAL_PASSWORD` | Yes | Initial password used only if that admin does not already exist; minimum 4 characters. |
 | `APP_ENV` | No | `production` enables secure session cookies by default. |
 | `FLASK_DEBUG` | No | Defaults to `false`; do not enable in production. |
 | `HOST` | No | Bind address; defaults to `127.0.0.1`. |

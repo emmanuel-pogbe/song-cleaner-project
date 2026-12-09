@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from typing import Any
 
@@ -45,16 +46,16 @@ def _audit(
 
 
 def authenticate(
-    users_path: str, login_number: str, password: str
+    users_path: str, username: str, password: str
 ) -> dict[str, Any] | None:
     from werkzeug.security import check_password_hash
 
     conn = connect_users(users_path)
     try:
         user = conn.execute(
-            """SELECT id, login_number, password_hash, role, active
-               FROM users WHERE login_number = ?""",
-            (login_number,),
+            """SELECT id, username, password_hash, role, active
+               FROM users WHERE username = ?""",
+            (username,),
         ).fetchone()
         if (
             user is None
@@ -64,7 +65,7 @@ def authenticate(
             return None
         return {
             "id": int(user["id"]),
-            "login_number": user["login_number"],
+            "username": user["username"],
             "role": user["role"],
         }
     finally:
@@ -406,7 +407,7 @@ def list_reviews(users_path: str, songs_path: str) -> list[dict[str, Any]]:
     try:
         rows = conn.execute(
             """SELECT r.id, r.song_id, r.editor_id, r.submitted_at, r.draft_version,
-                      u.login_number AS editor_login
+                      u.username AS editor_username
                FROM reviews r JOIN users u ON u.id = r.editor_id
                WHERE r.decision = 'submitted'
                ORDER BY r.submitted_at, r.id"""
@@ -426,7 +427,7 @@ def list_reviews(users_path: str, songs_path: str) -> list[dict[str, Any]]:
             "review_id": int(row["id"]),
             "song_id": int(row["song_id"]),
             **metadata.get(int(row["song_id"]), {"title": "", "author": ""}),
-            "editor_login": row["editor_login"],
+            "editor_username": row["editor_username"],
             "submitted_at": row["submitted_at"],
             "draft_version": row["draft_version"],
         }
@@ -443,7 +444,7 @@ def get_review(
     conn = connect_users(users_path)
     try:
         row = conn.execute(
-            """SELECT r.*, u.login_number AS editor_login
+            """SELECT r.*, u.username AS editor_username
                FROM reviews r JOIN users u ON u.id = r.editor_id
                WHERE r.id = ? AND r.decision = 'submitted'""",
             (review_id,),
@@ -459,7 +460,7 @@ def get_review(
     return {
         "review_id": int(row["id"]),
         "song_id": int(row["song_id"]),
-        "editor_login": row["editor_login"],
+        "editor_username": row["editor_username"],
         "submitted_at": row["submitted_at"],
         "draft_version": int(row["draft_version"]),
         "source_token": source["source_token"],
@@ -649,29 +650,29 @@ def request_changes(
 
 
 def create_editor(
-    users_path: str, actor_id: int, login_number: str, password: str
+    users_path: str, actor_id: int, username: str, password: str
 ) -> dict[str, Any]:
-    if not isinstance(login_number, str) or not login_number.isdigit():
-        raise WorkflowError("Login number must contain only digits.", 422)
-    if not isinstance(password, str) or len(password) < 12:
-        raise WorkflowError("Password must be at least 12 characters.", 422)
+    if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9]{4,32}", username):
+        raise WorkflowError("Username must be 4 to 32 alphanumeric characters.", 422)
+    if not isinstance(password, str) or len(password) < 4:
+        raise WorkflowError("Password must be at least 4 characters.", 422)
     conn = connect_users(users_path)
     now = utc_now()
     try:
         conn.execute("BEGIN IMMEDIATE")
         cursor = conn.execute(
             """INSERT INTO users
-               (login_number, password_hash, role, active, created_at, updated_at)
+               (username, password_hash, role, active, created_at, updated_at)
                VALUES (?, ?, 'editor', 1, ?, ?)""",
-            (login_number, generate_password_hash(password), now, now),
+            (username, generate_password_hash(password), now, now),
         )
         user_id = int(cursor.lastrowid)
         _audit(conn, actor_id, "editor_created", details={"user_id": user_id})
         conn.commit()
-        return {"id": user_id, "login_number": login_number, "role": "editor", "active": True}
+        return {"id": user_id, "username": username, "role": "editor", "active": True}
     except sqlite3.IntegrityError as exc:
         conn.rollback()
-        raise WorkflowError("That login number is already in use.", 409) from exc
+        raise WorkflowError("That username is already in use.", 409) from exc
     except Exception:
         conn.rollback()
         raise
@@ -685,14 +686,14 @@ def list_users(users_path: str) -> list[dict[str, Any]]:
         return [
             {
                 "id": int(row["id"]),
-                "login_number": row["login_number"],
+                "username": row["username"],
                 "role": row["role"],
                 "active": bool(row["active"]),
                 "created_at": row["created_at"],
             }
             for row in conn.execute(
-                """SELECT id, login_number, role, active, created_at
-                   FROM users ORDER BY role, login_number"""
+                """SELECT id, username, role, active, created_at
+                   FROM users ORDER BY role, username"""
             )
         ]
     finally:
@@ -754,7 +755,7 @@ def list_admin_assignments(users_path: str, songs_path: str) -> list[dict[str, A
     try:
         rows = conn.execute(
             """SELECT w.song_id, w.status, w.assigned_at, w.assigned_user_id,
-                      w.batch_id, u.login_number
+                      w.batch_id, u.username
                FROM song_workflow w
                LEFT JOIN users u ON u.id = w.assigned_user_id
                WHERE w.status IN ('assigned', 'in_progress', 'changes_requested')
@@ -776,7 +777,7 @@ def list_admin_assignments(users_path: str, songs_path: str) -> list[dict[str, A
             **metadata.get(int(row["song_id"]), {"title": "", "author": ""}),
             "status": row["status"],
             "assigned_at": row["assigned_at"],
-            "editor_login": row["login_number"],
+            "editor_username": row["username"],
             "batch_id": row["batch_id"],
         }
         for row in rows
@@ -790,7 +791,7 @@ def list_admin_songs(users_path: str, songs_path: str) -> list[dict[str, Any]]:
             int(row["song_id"]): row
             for row in conn.execute(
                 """SELECT w.song_id, w.status, w.assigned_at, w.submitted_at,
-                          u.login_number AS editor_login
+                          u.username AS editor_username
                    FROM song_workflow w
                    LEFT JOIN users u ON u.id = w.assigned_user_id"""
             )
@@ -809,7 +810,7 @@ def list_admin_songs(users_path: str, songs_path: str) -> list[dict[str, Any]]:
             "status": workflow[int(row["rowid"])]["status"]
             if int(row["rowid"]) in workflow
             else "unavailable",
-            "editor_login": workflow[int(row["rowid"])]["editor_login"]
+            "editor_username": workflow[int(row["rowid"])]["editor_username"]
             if int(row["rowid"]) in workflow
             else None,
             "assigned_at": workflow[int(row["rowid"])]["assigned_at"]

@@ -4,7 +4,7 @@
 <header class="topbar">
   <a class="brand" href="/">Song Cleaner</a>
   <div class="topbar-right">
-    <span class="user-pill">Editor {{ user.login_number }}</span>
+    <span class="user-pill">Editor {{ user.username }}</span>
     <form method="post" action="{{ url_for('logout') }}">
       <input type="hidden" name="csrf_token" value="{{ session.get('_csrf_token', '') }}">
       <button class="quiet" type="submit">Sign out</button>
@@ -58,7 +58,7 @@
     </div>
   </aside>
 
-  <section class="pane editor-pane" aria-label="Song editor">
+  <section id="editor-pane" class="pane editor-pane" aria-label="Song editor">
     <div class="editor-heading">
       <div>
         <p class="eyebrow">SONG CONTENT</p>
@@ -89,6 +89,7 @@
           <button id="add-line" class="secondary" type="button">＋ Add line</button>
           <button id="add-label" class="secondary" type="button">＋ Add label</button>
           <button id="add-slide" class="secondary" type="button">＋ New slide</button>
+          <button id="undo-edit" class="secondary" type="button" disabled title="Undo last edit (Ctrl+Z)">↶ Undo</button>
         </div>
       </div>
       <div id="slides-editor" class="slides-editor"></div>

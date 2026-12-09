@@ -28,7 +28,7 @@ class ClosingConnection(sqlite3.Connection):
 USERS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
-    login_number TEXT NOT NULL UNIQUE,
+    username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('admin', 'editor')),
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
@@ -229,27 +229,41 @@ def validate_source_databases(songs_path: str, words_path: str) -> None:
         raise DatabaseError(f"Could not validate EasyWorship databases: {exc}") from exc
 
 
-def initialize_users_db(
-    path: str, admin_login_number: str, admin_password: str
-) -> None:
+def initialize_users_db(path: str, admin_username: str, admin_password: str) -> None:
     parent = Path(path).expanduser().resolve().parent
     parent.mkdir(parents=True, exist_ok=True)
     is_new = not os.path.exists(path)
     conn = connect_users(path)
     try:
+        existing_users = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+        ).fetchone()
+        if existing_users:
+            user_columns = _table_columns(conn, "users")
+            if "login_number" in user_columns and "username" not in user_columns:
+                conn.execute("ALTER TABLE users RENAME COLUMN login_number TO username")
+            elif "login_number" in user_columns and "username" in user_columns:
+                raise DatabaseError(
+                    "Users.db contains both login_number and username columns; "
+                    "resolve the account schema before starting the application."
+                )
+            elif "username" not in user_columns:
+                raise DatabaseError(
+                    "Users.db users table has neither username nor legacy login_number."
+                )
         conn.executescript(USERS_SCHEMA)
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT id, role FROM users WHERE login_number = ?",
-            (admin_login_number,),
+            "SELECT id, role FROM users WHERE username = ?",
+            (admin_username,),
         ).fetchone()
         if row is None:
             conn.execute(
                 """INSERT INTO users
-                   (login_number, password_hash, role, active, created_at, updated_at)
+                   (username, password_hash, role, active, created_at, updated_at)
                    VALUES (?, ?, 'admin', 1, ?, ?)""",
                 (
-                    admin_login_number,
+                    admin_username,
                     generate_password_hash(admin_password),
                     utc_now(),
                     utc_now(),
@@ -257,7 +271,7 @@ def initialize_users_db(
             )
         elif row["role"] != "admin":
             raise DatabaseError(
-                "ADMIN_LOGIN_NUMBER is already assigned to a non-admin user."
+                "ADMIN_USERNAME is already assigned to a non-admin user."
             )
         conn.commit()
     except Exception:
