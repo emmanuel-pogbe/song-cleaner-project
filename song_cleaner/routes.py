@@ -451,6 +451,14 @@ def register_routes(app: Flask) -> None:
     def ready():
         users_path, songs_path, words_path, _ = _settings()
         try:
+            initialize_source_databases = current_app.extensions[
+                "initialize_source_databases"
+            ]
+            if not initialize_source_databases():
+                return jsonify(
+                    status="not_ready",
+                    reason="Both EasyWorship database files must be present.",
+                ), 503
             with connect_users(users_path) as conn:
                 conn.execute("SELECT 1 FROM users LIMIT 1").fetchone()
             from .db import connect_songs, connect_words

@@ -43,7 +43,7 @@ The EasyWorship database files are not workflow stores. Do not add assignment, s
 5. Do not regenerate `song_item_uid`, `song_rev_uid`, or `song_uid` for an existing song.
 6. Apply all approved changes with explicit transaction and rollback behavior. A database write failure must leave the item awaiting review and report an error; never display success for a partial or failed write.
 
-Read-only inspection of both databases must be possible without changing source files. Validate their paths, schemas, and write permissions at startup with actionable error messages. Use parameterized SQL everywhere.
+Read-only inspection of both databases must be possible without changing source files. Validate their paths, schemas, and write permissions when both source files are present. The app may start while either source database is absent so operators can populate a mounted volume; keep `/healthz` available, report `/readyz` as unavailable, and validate/seed workflow data automatically when both files arrive. Invalid files, schemas, or permissions must still block readiness with actionable logs. Use parameterized SQL everywhere.
 
 ## Functional requirements
 
@@ -178,7 +178,7 @@ Required:
 - `ADMIN_USERNAME` — initial admin's 4-32-character alphanumeric username. `ADMIN_LOGIN_NUMBER` may be accepted as a deprecated compatibility fallback.
 - `ADMIN_INITIAL_PASSWORD` — initial admin password (minimum 4 characters), used only for idempotent bootstrap.
 
-Document and provide safe defaults for operational settings such as `FLASK_DEBUG` (false in production), `HOST` (`0.0.0.0` in a container), `PORT`, `SESSION_COOKIE_SECURE` (true behind HTTPS), `TRUSTED_HOSTS`, and optional backup/snapshot directory. Do not silently substitute sample database paths in production. Fail fast with an actionable message for missing secrets, missing database files, invalid schemas, or unusable mounted directories.
+Document and provide safe defaults for operational settings such as `FLASK_DEBUG` (false in production), `HOST` (`0.0.0.0` in a container), `PORT`, `SESSION_COOKIE_SECURE` (true behind HTTPS), `TRUSTED_HOSTS`, and optional backup/snapshot directory. Do not silently substitute sample database paths in production. Fail fast with an actionable message for missing secrets, invalid schemas, or unusable mounted directories. Missing EasyWorship files should not stop startup: expose liveness, keep readiness unavailable, and initialize workflow data when both files are later mounted.
 
 Document a Linux volume layout, for example:
 

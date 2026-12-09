@@ -190,10 +190,15 @@ def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
     }
 
 
-def validate_source_databases(songs_path: str, words_path: str) -> None:
+def validate_source_databases(songs_path: str, words_path: str) -> bool:
+    missing = [path for path in (songs_path, words_path) if not os.path.exists(path)]
+    if missing:
+        return False
     for path in (songs_path, words_path):
         if not os.path.isfile(path):
-            raise DatabaseError(f"Required EasyWorship database not found: {path}")
+            raise DatabaseError(
+                f"EasyWorship database path is not a regular file: {path}"
+            )
         if not os.access(path, os.R_OK):
             raise DatabaseError(f"EasyWorship database is not readable: {path}")
         if not os.access(path, os.W_OK) or not os.access(Path(path).parent, os.W_OK):
@@ -227,6 +232,7 @@ def validate_source_databases(songs_path: str, words_path: str) -> None:
                 )
     except sqlite3.Error as exc:
         raise DatabaseError(f"Could not validate EasyWorship databases: {exc}") from exc
+    return True
 
 
 def initialize_users_db(path: str, admin_username: str, admin_password: str) -> None:

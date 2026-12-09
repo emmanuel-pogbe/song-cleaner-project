@@ -33,6 +33,8 @@ The initial admin is created in `Users.db` on the first startup. Later starts do
 
 On startup, existing `Users.db` files are migrated from the legacy `login_number` column to `username` without changing account IDs, password hashes, roles, or active status. Back up `Users.db` before upgrading.
 
+The app can start before `Songs.db` and `SongWords.db` have been copied to the configured volume. In that case, liveness remains available, but `/readyz` returns `503` and song functionality is not ready. Once both files are present, the next application request or readiness probe validates them and initializes workflow rows automatically; no restart is required. Invalid files or schemas still prevent readiness and are reported in the application log.
+
 ## Configuration
 
 Copy `.env.example` into a protected deployment environment and set unique values. The application loads `.env` when present; environment variables already set by the process take precedence.
@@ -83,7 +85,7 @@ Set all required environment values through the service manager or secret manage
 gunicorn --workers 2 --threads 4 --bind 0.0.0.0:8000 main:app
 ```
 
-Keep Flask debug disabled, enforce HTTPS at the proxy, set `SESSION_COOKIE_SECURE=true`, restrict admin access at the network layer where practical, and expose `/healthz` for liveness and `/readyz` for database readiness. Never run the Flask development server in production.
+Keep Flask debug disabled, enforce HTTPS at the proxy, set `SESSION_COOKIE_SECURE=true`, restrict admin access at the network layer where practical, and expose `/healthz` for liveness and `/readyz` for database readiness. The app may start while the EasyWorship database files are still being copied to the volume; it will remain unready until both files are present, validated, and workflow rows are initialized. Never run the Flask development server in production.
 
 Approval uses a single SQLite transaction across `Songs.db`, `SongWords.db`, and `Users.db` so lyrics, song metadata, and workflow status change together. For SQLite's cross-database atomic commit, all three files must use a rollback journal; approval returns an error rather than writing if any database uses WAL mode. Do not change journal modes while the application is running. Keep backups before importing production databases, and test restore procedures before rollout.
 

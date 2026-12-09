@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -68,19 +69,49 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     Path(app.config["USERS_DB_PATH"]).expanduser().resolve().parent.mkdir(
         parents=True, exist_ok=True
     )
-    validate_source_databases(
-        app.config["SONGS_DB_PATH"], app.config["SONGWORDS_DB_PATH"]
-    )
     initialize_users_db(
         app.config["USERS_DB_PATH"],
         app.config["ADMIN_USERNAME"],
         app.config["ADMIN_INITIAL_PASSWORD"],
     )
-    seed_workflow_rows(
-        app.config["USERS_DB_PATH"],
-        app.config["SONGS_DB_PATH"],
-        app.config["SONGWORDS_DB_PATH"],
+    source_db_lock = threading.Lock()
+    source_dbs_initialized = False
+
+    def initialize_source_databases_if_available() -> bool:
+        nonlocal source_dbs_initialized
+        if source_dbs_initialized:
+            return True
+        if not all(path.exists() for path in source_paths):
+            return False
+        with source_db_lock:
+            if source_dbs_initialized:
+                return True
+            if not validate_source_databases(
+                app.config["SONGS_DB_PATH"], app.config["SONGWORDS_DB_PATH"]
+            ):
+                return False
+            seed_workflow_rows(
+                app.config["USERS_DB_PATH"],
+                app.config["SONGS_DB_PATH"],
+                app.config["SONGWORDS_DB_PATH"],
+            )
+            source_dbs_initialized = True
+            return True
+
+    app.extensions["initialize_source_databases"] = (
+        initialize_source_databases_if_available
     )
+    if not initialize_source_databases_if_available():
+        app.logger.warning(
+            "EasyWorship databases are not both present yet; startup is continuing. "
+            "The application will validate them and initialize workflow data when "
+            "both files become available."
+        )
+
+    @app.before_request
+    def initialize_late_mounted_databases():
+        if request.endpoint not in {"health", "ready", "static"}:
+            initialize_source_databases_if_available()
 
     @app.before_request
     def protect_state_changes() -> None:

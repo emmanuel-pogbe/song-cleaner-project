@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import sqlite3
 import struct
 import tempfile
@@ -524,6 +525,45 @@ class AppWorkflowTests(unittest.TestCase):
         self.assertIn("username", columns)
         self.assertNotIn("login_number", columns)
         self.assertEqual(legacy_editor["password_hash"], "legacy-hash")
+
+    def test_app_starts_without_source_databases_and_initializes_when_added(self):
+        late_root = Path(self.temporary.name) / "late-mounted"
+        late_root.mkdir()
+        late_songs = late_root / "Songs.db"
+        late_words = late_root / "SongWords.db"
+        late_users = late_root / "Users.db"
+        app = create_app(
+            {
+                "TESTING": True,
+                "SECRET_KEY": "test-key-not-for-production-long-enough",
+                "USERS_DB_PATH": str(late_users),
+                "SONGS_DB_PATH": str(late_songs),
+                "SONGWORDS_DB_PATH": str(late_words),
+                "ADMIN_USERNAME": "LateAdmin",
+                "ADMIN_INITIAL_PASSWORD": "initial-test-password",
+                "APP_ENV": "test",
+                "SESSION_COOKIE_SECURE": False,
+                "BACKUP_DIR": str(late_root / "backups"),
+            }
+        )
+        client = app.test_client()
+        response = client.get("/healthz")
+        self.assertEqual(response.status_code, 200)
+        response = client.get("/readyz")
+        self.assertEqual(response.status_code, 503)
+
+        shutil.copy2(self.songs, late_songs)
+        response = client.get("/readyz")
+        self.assertEqual(response.status_code, 503)
+        shutil.copy2(self.words, late_words)
+
+        response = client.get("/readyz")
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        with connect_users(str(late_users)) as conn:
+            workflow_count = conn.execute(
+                "SELECT COUNT(*) FROM song_workflow"
+            ).fetchone()[0]
+        self.assertEqual(workflow_count, 26)
 
 
 if __name__ == "__main__":
