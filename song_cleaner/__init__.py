@@ -50,7 +50,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     )
     if any(
         user_path == source_path
-        or (user_path.exists() and os.path.samefile(user_path, source_path))
+        or (
+            user_path.exists()
+            and source_path.exists()
+            and os.path.samefile(user_path, source_path)
+        )
         for source_path in source_paths
     ):
         raise ConfigError("Users.db must be a separate file from the EasyWorship databases.")

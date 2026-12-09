@@ -532,6 +532,7 @@ class AppWorkflowTests(unittest.TestCase):
         late_songs = late_root / "Songs.db"
         late_words = late_root / "SongWords.db"
         late_users = late_root / "Users.db"
+        late_users.touch()
         app = create_app(
             {
                 "TESTING": True,
