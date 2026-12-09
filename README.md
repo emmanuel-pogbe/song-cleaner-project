@@ -29,7 +29,7 @@ python main.py
 
 Open `http://127.0.0.1:8000`. The development server is not suitable for production. The sample EasyWorship databases are ignored by Git and should be treated as test inputs; run approval tests against copies only.
 
-The initial admin is created in `Users.db` on the first startup. Later starts do not replace that account's password. Usernames must be 4-32 alphanumeric characters; passwords must be at least 4 characters. Admins can create editor accounts from the admin dashboard; passwords should be shared with users securely.
+The initial admin is created in `Users.db` on the first startup. Later starts do not replace that account's password. Usernames must be 4-32 alphanumeric characters; passwords must be at least 4 characters. Admins can create editor accounts and promote editors to administrators from the dashboard. Promotion is audited and takes effect immediately, including for a promoted user's existing session; admin accounts cannot be deactivated from the dashboard. Passwords should be shared with users securely.
 
 On startup, existing `Users.db` files are migrated from the legacy `login_number` column to `username` without changing account IDs, password hashes, roles, or active status. Back up `Users.db` before upgrading.
 

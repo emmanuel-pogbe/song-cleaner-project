@@ -490,6 +490,52 @@ class AppWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         self.assertEqual(editor.get("/api/me").status_code, 401)
 
+    def test_admin_can_promote_editor_and_existing_session_gets_admin_role(self):
+        self.login(self.admin, "Admin900", "initial-test-password")
+        admin_token = self.csrf(self.admin, "/admin")
+        response = self.admin.post(
+            "/api/admin/users",
+            json={"username": "Promote4", "password": "pass4"},
+            headers={"X-CSRF-Token": admin_token},
+        )
+        self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+        promoted_user_id = response.get_json()["user"]["id"]
+
+        editor = self.app.test_client()
+        self.login(editor, "Promote4", "pass4")
+        editor_token = self.csrf(editor, "/")
+        response = editor.post(
+            f"/api/admin/users/{promoted_user_id}/promote",
+            json={},
+            headers={"X-CSRF-Token": editor_token},
+        )
+        self.assertEqual(response.status_code, 403)
+
+        response = self.admin.post(
+            f"/api/admin/users/{promoted_user_id}/promote",
+            json={},
+            headers={"X-CSRF-Token": admin_token},
+        )
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(response.get_json()["user"]["role"], "admin")
+        self.assertEqual(editor.get("/api/admin/stats").status_code, 200)
+        response = editor.get("/", follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Admin Promote4", response.data)
+
+        response = self.admin.post(
+            f"/api/admin/users/{promoted_user_id}/promote",
+            json={},
+            headers={"X-CSRF-Token": admin_token},
+        )
+        self.assertEqual(response.status_code, 409)
+        with connect_users(str(self.users)) as conn:
+            audit = conn.execute(
+                """SELECT action FROM audit_log
+                   WHERE action = 'editor_promoted_to_admin'"""
+            ).fetchone()
+        self.assertIsNotNone(audit)
+
     def test_admin_song_inventory_uses_ten_item_offset_pages_and_filters(self):
         self.login(self.admin, "Admin900", "initial-test-password")
         pages = []

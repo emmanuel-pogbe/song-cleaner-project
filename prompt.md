@@ -53,7 +53,7 @@ Read-only inspection of both databases must be possible without changing source 
 - Store password hashes, never plaintext passwords. Use a current password-hashing implementation from a maintained library (Werkzeug's supported password hashing helpers are acceptable).
 - Support `admin` and `editor` roles. Protect every administrative endpoint and page with server-side authorization; hiding UI controls is not authorization.
 - Seed the initial admin idempotently on first initialization. Do not overwrite an existing admin password on every application restart.
-- Admins can create, activate/deactivate, and inspect editor accounts. Account creation accepts a username and initial password; hash the password before storage.
+- Admins can create, activate/deactivate, and inspect accounts, and promote editor accounts to admin. Account creation accepts a username and initial password; hash the password before storage. Audit promotions and apply a promoted role to existing sessions on their next request. Do not expose a self-promotion or admin-demotion action.
 - Migrate existing `Users.db` account identifiers from `login_number` to `username` without changing account IDs, password hashes, roles, or activity state. Keep the legacy `ADMIN_LOGIN_NUMBER` environment variable as a compatibility fallback while documenting `ADMIN_USERNAME` as canonical.
 - Apply CSRF protection to state-changing browser actions. Use secure, HTTP-only, same-site session cookies and enforce HTTPS in production.
 - Do not add self-service registration or expose credentials, hashes, session identifiers, or sensitive configuration in responses or logs.
@@ -159,6 +159,7 @@ Implement browser-facing Flask routes and JSON endpoints using consistent valida
 | `POST` | `/api/admin/users` | Admin | Create an editor account with a username and hash its password. |
 | `GET` | `/api/admin/users` | Admin | List safe account details only. |
 | `PATCH` | `/api/admin/users/<user_id>` | Admin | Activate/deactivate an editor account. |
+| `POST` | `/api/admin/users/<user_id>/promote` | Admin | Promote an editor account to admin; reject non-editor accounts. |
 | `GET` | `/api/admin/export/databases.zip` | Admin | Download consistent snapshots of the two EasyWorship DB files. |
 | `GET` | `/healthz` | Public or internal | Liveness only; expose no secret/configuration details. |
 | `GET` | `/readyz` | Internal/admin | Readiness check for required DB files and schema. |

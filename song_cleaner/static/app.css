@@ -177,6 +177,7 @@ input::placeholder, textarea::placeholder { color: #708093; }
 .users-list { display: grid; gap: 6px; margin-top: 12px; }
 .user-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; background: #1a2028; border-radius: 7px; font-size: .84rem; }
 .user-row .muted { margin-left: 7px; }
+.user-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @media (max-width: 1000px) {

@@ -204,34 +204,62 @@
       const result = await api("/api/admin/users");
       const list = byId("users-list");
       list.replaceChildren();
-      for (const user of result.users.filter((item) => item.role === "editor")) {
+      for (const user of result.users) {
         const row = document.createElement("div");
         row.className = "user-row";
         const label = document.createElement("span");
-        label.textContent = `Editor ${user.username}`;
+        label.textContent = `${user.role === "admin" ? "Admin" : "Editor"} ${user.username}`;
         const status = document.createElement("span");
         status.className = "muted";
         status.textContent = user.active ? "Active" : "Inactive";
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "secondary";
-        button.textContent = user.active ? "Deactivate" : "Activate";
-        button.addEventListener("click", async () => {
-          button.disabled = true;
-          try {
-            await api(`/api/admin/users/${user.id}`, {
-              method: "PATCH",
-              body: JSON.stringify({ active: !user.active }),
-            });
-            await loadUsers();
-          } catch (error) {
-            setMessage("users-message", error.message, true);
-            button.disabled = false;
-          }
-        });
-        row.append(label, status, button);
+        row.append(label, status);
+        if (user.role === "editor") {
+          const actions = document.createElement("div");
+          actions.className = "user-actions";
+          const activeButton = document.createElement("button");
+          activeButton.type = "button";
+          activeButton.className = "secondary";
+          activeButton.textContent = user.active ? "Deactivate" : "Activate";
+          activeButton.addEventListener("click", async () => {
+            activeButton.disabled = true;
+            try {
+              await api(`/api/admin/users/${user.id}`, {
+                method: "PATCH",
+                body: JSON.stringify({ active: !user.active }),
+              });
+              await loadUsers();
+            } catch (error) {
+              setMessage("users-message", error.message, true);
+              activeButton.disabled = false;
+            }
+          });
+          const promoteButton = document.createElement("button");
+          promoteButton.type = "button";
+          promoteButton.className = "secondary";
+          promoteButton.textContent = "Promote to admin";
+          promoteButton.addEventListener("click", async () => {
+            if (!window.confirm(`Promote ${user.username} to an administrator?`)) return;
+            promoteButton.disabled = true;
+            try {
+              await api(`/api/admin/users/${user.id}/promote`, {
+                method: "POST",
+                body: JSON.stringify({}),
+              });
+              setMessage("users-message", `${user.username} is now an administrator.`);
+              await loadUsers();
+            } catch (error) {
+              setMessage("users-message", error.message, true);
+              promoteButton.disabled = false;
+            }
+          });
+          actions.append(activeButton, promoteButton);
+          row.append(actions);
+        } else {
+          row.append(document.createElement("span"));
+        }
         list.append(row);
       }
+      if (!result.users.length) setMessage("users-message", "No user accounts found.");
     } catch (error) {
       setMessage("users-message", error.message, true);
     }

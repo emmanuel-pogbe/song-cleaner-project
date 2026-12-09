@@ -41,6 +41,7 @@ from .workflow import (
     list_users,
     request_changes,
     release_song,
+    promote_editor,
     save_draft,
     set_user_active,
     submit_for_review,
@@ -78,6 +79,8 @@ def _api_user() -> dict[str, Any] | None:
     if user is None or not user["active"]:
         session.clear()
         return None
+    session["role"] = user["role"]
+    session["username"] = user["username"]
     return {
         "id": int(user["id"]),
         "username": user["username"],
@@ -430,6 +433,20 @@ def register_routes(app: Flask) -> None:
                 int(session["user_id"]),
                 user_id,
                 body.get("active"),
+            )
+        except WorkflowError as error:
+            return _service_error(error)
+        return jsonify(user=result)
+
+    @app.post("/api/admin/users/<int:user_id>/promote")
+    @_role_required("admin")
+    def promote_admin(user_id: int):
+        users_path, _, _, _ = _settings()
+        try:
+            result = promote_editor(
+                users_path,
+                int(session["user_id"]),
+                user_id,
             )
         except WorkflowError as error:
             return _service_error(error)

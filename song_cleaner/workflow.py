@@ -738,6 +738,50 @@ def set_user_active(
         conn.close()
 
 
+def promote_editor(
+    users_path: str, actor_id: int, user_id: int
+) -> dict[str, Any]:
+    conn = connect_users(users_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        user = conn.execute(
+            "SELECT id, username, role, active FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if user is None:
+            raise WorkflowError("User not found.", 404)
+        if user["role"] != "editor":
+            raise WorkflowError("Only editor accounts can be promoted.", 409)
+        updated = conn.execute(
+            """UPDATE users SET role = 'admin', updated_at = ?
+               WHERE id = ? AND role = 'editor'""",
+            (utc_now(), user_id),
+        )
+        if updated.rowcount != 1:
+            raise WorkflowError("The account changed before promotion.", 409)
+        _audit(
+            conn,
+            actor_id,
+            "editor_promoted_to_admin",
+            details={"user_id": user_id},
+        )
+        conn.commit()
+        return {
+            "id": int(user["id"]),
+            "username": user["username"],
+            "role": "admin",
+            "active": bool(user["active"]),
+        }
+    except WorkflowError:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def dashboard_stats(users_path: str) -> dict[str, int]:
     conn = connect_users(users_path)
     try:
