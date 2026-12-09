@@ -2,7 +2,13 @@
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const byId = (id) => document.getElementById(id);
   let selectedReviewId = null;
-  let inventory = [];
+  let inventoryPage = 1;
+  let inventoryTotalPages = 0;
+  let inventoryTotalCount = 0;
+  let inventoryRequest = 0;
+  let inventoryLoading = false;
+  let inventorySearchTimer = null;
+  const inventoryPageSize = 10;
   const statusNames = ["todo", "assigned", "in_progress", "in_review", "changes_requested", "approved"];
 
   async function api(path, options = {}) {
@@ -30,16 +36,10 @@
     }
   }
 
-  function renderInventory() {
+  function renderInventory(songs) {
     const list = byId("song-inventory");
-    const search = byId("inventory-search").value.trim().toLowerCase();
-    const status = byId("inventory-status").value;
-    const filtered = inventory.filter((song) =>
-      (status === "all" || song.status === status) &&
-      `${song.song_id} ${song.title} ${song.author}`.toLowerCase().includes(search)
-    );
     list.replaceChildren();
-    for (const song of filtered) {
+    for (const song of songs) {
       const row = document.createElement("div");
       row.className = "inventory-row";
       const title = document.createElement("span");
@@ -54,19 +54,60 @@
       row.append(title, author, state);
       list.append(row);
     }
-    setMessage(
-      "inventory-message",
-      `${filtered.length} of ${inventory.length} songs`
-    );
+    if (!songs.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted small";
+      empty.textContent = "No songs match these filters.";
+      list.append(empty);
+    }
   }
 
-  async function loadInventory() {
+  function updateInventoryPagination() {
+    const visiblePageCount = Math.max(inventoryTotalPages, 1);
+    byId("inventory-page").textContent =
+      `Page ${inventoryPage} of ${visiblePageCount} · ${inventoryTotalCount} songs`;
+    byId("inventory-previous").disabled = inventoryLoading || inventoryPage <= 1;
+    byId("inventory-next").disabled =
+      inventoryLoading || inventoryPage >= inventoryTotalPages;
+  }
+
+  async function loadInventory(page = inventoryPage) {
+    const requestId = ++inventoryRequest;
+    inventoryPage = page;
+    inventoryLoading = true;
+    updateInventoryPagination();
+    setMessage("inventory-message", "Loading songs…");
+    const query = new URLSearchParams({
+      page: String(page),
+      status: byId("inventory-status").value,
+      q: byId("inventory-search").value.trim(),
+    });
     try {
-      const result = await api("/api/admin/songs");
-      inventory = result.songs || [];
-      renderInventory();
+      const result = await api(`/api/admin/songs?${query.toString()}`);
+      if (requestId !== inventoryRequest) return;
+      inventoryPage = result.page;
+      inventoryTotalPages = result.total_pages;
+      inventoryTotalCount = result.total_count;
+      renderInventory(result.songs);
+      const start = result.total_count
+        ? (result.page - 1) * inventoryPageSize + 1
+        : 0;
+      const end = Math.min(result.page * inventoryPageSize, result.total_count);
+      setMessage(
+        "inventory-message",
+        result.total_count
+          ? `Showing ${start}–${end} of ${result.total_count} songs`
+          : "No songs match these filters."
+      );
     } catch (error) {
-      setMessage("inventory-message", error.message, true);
+      if (requestId === inventoryRequest) {
+        setMessage("inventory-message", error.message, true);
+      }
+    } finally {
+      if (requestId === inventoryRequest) {
+        inventoryLoading = false;
+        updateInventoryPagination();
+      }
     }
   }
 
@@ -316,8 +357,17 @@
     loadStats();
   });
   byId("refresh-assignments").addEventListener("click", loadAssignments);
-  byId("inventory-search").addEventListener("input", renderInventory);
-  byId("inventory-status").addEventListener("change", renderInventory);
+  byId("inventory-search").addEventListener("input", () => {
+    window.clearTimeout(inventorySearchTimer);
+    inventorySearchTimer = window.setTimeout(() => loadInventory(1), 250);
+  });
+  byId("inventory-status").addEventListener("change", () => loadInventory(1));
+  byId("inventory-previous").addEventListener("click", () => {
+    if (inventoryPage > 1) loadInventory(inventoryPage - 1);
+  });
+  byId("inventory-next").addEventListener("click", () => {
+    if (inventoryPage < inventoryTotalPages) loadInventory(inventoryPage + 1);
+  });
   loadReviews();
   loadUsers();
   loadAssignments();

@@ -490,6 +490,30 @@ class AppWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         self.assertEqual(editor.get("/api/me").status_code, 401)
 
+    def test_admin_song_inventory_uses_ten_item_offset_pages_and_filters(self):
+        self.login(self.admin, "Admin900", "initial-test-password")
+        pages = []
+        for page in (1, 2, 3):
+            response = self.admin.get(f"/api/admin/songs?page={page}")
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            result = response.get_json()
+            self.assertEqual(result["page"], page)
+            self.assertEqual(result["page_size"], 10)
+            self.assertEqual(result["total_count"], 26)
+            self.assertEqual(result["total_pages"], 3)
+            pages.extend(song["song_id"] for song in result["songs"])
+            self.assertEqual(len(result["songs"]), 10 if page < 3 else 6)
+        self.assertEqual(len(set(pages)), 26)
+
+        response = self.admin.get("/api/admin/songs?q=TOBECHUKWU")
+        self.assertEqual(response.status_code, 200)
+        result = response.get_json()
+        self.assertEqual(result["total_count"], 1)
+        self.assertEqual(result["songs"][0]["song_id"], 3164)
+
+        response = self.admin.get("/api/admin/songs?page=0")
+        self.assertEqual(response.status_code, 422)
+
     def test_existing_users_db_login_number_column_is_migrated(self):
         legacy_path = Path(self.temporary.name) / "LegacyUsers.db"
         legacy = sqlite3.connect(legacy_path)

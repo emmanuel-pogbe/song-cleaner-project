@@ -286,7 +286,6 @@ def register_routes(app: Flask) -> None:
     @_role_required("admin")
     def admin_songs():
         users_path, songs_path, _, _ = _settings()
-        songs = list_admin_songs(users_path, songs_path)
         status_filter = request.args.get("status", "all")
         allowed = {
             "all",
@@ -300,9 +299,24 @@ def register_routes(app: Flask) -> None:
         }
         if status_filter not in allowed:
             return jsonify(error="Invalid status filter."), 422
-        if status_filter != "all":
-            songs = [song for song in songs if song["status"] == status_filter]
-        return jsonify(songs=songs)
+        try:
+            page = int(request.args.get("page", "1"))
+        except ValueError:
+            return jsonify(error="Page must be a positive integer."), 422
+        if page < 1:
+            return jsonify(error="Page must be a positive integer."), 422
+        try:
+            result = list_admin_songs(
+                users_path,
+                songs_path,
+                page=page,
+                page_size=10,
+                status=status_filter,
+                search=request.args.get("q", ""),
+            )
+        except WorkflowError as error:
+            return _service_error(error)
+        return jsonify(result)
 
     @app.post("/api/admin/songs/<int:song_id>/release")
     @_role_required("admin")

@@ -148,6 +148,8 @@ input::placeholder, textarea::placeholder { color: #708093; }
 .inventory-card { margin-bottom: 14px; }
 .inventory-controls { display: grid; grid-template-columns: 2fr 1fr; gap: 9px; margin: 12px 0; }
 .inventory-list { display: grid; gap: 5px; max-height: 260px; overflow: auto; }
+.inventory-pagination { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 12px; }
+.inventory-pagination button { min-width: 90px; }
 .inventory-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(100px, 1fr) minmax(70px, auto); gap: 12px; align-items: center; padding: 8px 10px; border-radius: 7px; background: #1a2028; font-size: .82rem; }
 .inventory-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inventory-status { color: var(--muted); text-transform: capitalize; }

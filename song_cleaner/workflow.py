@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from werkzeug.security import generate_password_hash
@@ -784,44 +785,82 @@ def list_admin_assignments(users_path: str, songs_path: str) -> list[dict[str, A
     ]
 
 
-def list_admin_songs(users_path: str, songs_path: str) -> list[dict[str, Any]]:
-    conn = connect_users(users_path)
-    try:
-        workflow = {
-            int(row["song_id"]): row
-            for row in conn.execute(
-                """SELECT w.song_id, w.status, w.assigned_at, w.submitted_at,
-                          u.username AS editor_username
-                   FROM song_workflow w
-                   LEFT JOIN users u ON u.id = w.assigned_user_id"""
-            )
-        }
-    finally:
-        conn.close()
+def list_admin_songs(
+    users_path: str,
+    songs_path: str,
+    *,
+    page: int = 1,
+    page_size: int = 10,
+    status: str = "all",
+    search: str = "",
+) -> dict[str, Any]:
+    if page < 1:
+        raise WorkflowError("Page must be a positive integer.", 422)
+    if page_size < 1:
+        raise WorkflowError("Page size must be a positive integer.", 422)
+    if len(search) > 200:
+        raise WorkflowError("Search text must be at most 200 characters.", 422)
+
+    where: list[str] = []
+    parameters: list[Any] = []
+    if status == "unavailable":
+        where.append("w.song_id IS NULL")
+    elif status != "all":
+        where.append("w.status = ?")
+        parameters.append(status)
+    if search:
+        search_pattern = (
+            "%"
+            + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            + "%"
+        )
+        where.append(
+            """(CAST(s.rowid AS TEXT) LIKE ? ESCAPE '\\'
+                 OR COALESCE(s.title, '') LIKE ? ESCAPE '\\' COLLATE NOCASE
+                 OR COALESCE(s.author, '') LIKE ? ESCAPE '\\' COLLATE NOCASE)"""
+        )
+        parameters.extend((search_pattern,) * 3)
+    where_sql = " WHERE " + " AND ".join(where) if where else ""
+    users_uri = Path(users_path).resolve().as_uri() + "?mode=ro"
     with connect_songs(songs_path, read_only=True) as songs:
-        source_rows = songs.execute(
-            "SELECT rowid, title, author FROM song ORDER BY rowid"
+        songs.execute("ATTACH DATABASE ? AS appdata", (users_uri,))
+        join_sql = """FROM song s
+                      LEFT JOIN appdata.song_workflow w ON w.song_id = s.rowid
+                      LEFT JOIN appdata.users u ON u.id = w.assigned_user_id"""
+        total_count = int(
+            songs.execute(
+                f"SELECT COUNT(*) {join_sql}{where_sql}", parameters
+            ).fetchone()[0]
+        )
+        total_pages = (total_count + page_size - 1) // page_size
+        current_page = min(page, max(total_pages, 1))
+        rows = songs.execute(
+            f"""SELECT s.rowid AS song_id, s.title, s.author,
+                       COALESCE(w.status, 'unavailable') AS status,
+                       u.username AS editor_username, w.assigned_at, w.submitted_at
+                {join_sql}{where_sql}
+                ORDER BY s.rowid
+                LIMIT ? OFFSET ?""",
+            [*parameters, page_size, (current_page - 1) * page_size],
         ).fetchall()
-    return [
-        {
-            "song_id": int(row["rowid"]),
-            "title": row["title"] or "",
-            "author": row["author"] or "",
-            "status": workflow[int(row["rowid"])]["status"]
-            if int(row["rowid"]) in workflow
-            else "unavailable",
-            "editor_username": workflow[int(row["rowid"])]["editor_username"]
-            if int(row["rowid"]) in workflow
-            else None,
-            "assigned_at": workflow[int(row["rowid"])]["assigned_at"]
-            if int(row["rowid"]) in workflow
-            else None,
-            "submitted_at": workflow[int(row["rowid"])]["submitted_at"]
-            if int(row["rowid"]) in workflow
-            else None,
-        }
-        for row in source_rows
-    ]
+    return {
+        "songs": [
+            {
+                "song_id": int(row["song_id"]),
+                "title": row["title"] or "",
+                "author": row["author"] or "",
+                "status": row["status"],
+                "editor_username": row["editor_username"],
+                "assigned_at": row["assigned_at"],
+                "submitted_at": row["submitted_at"],
+            }
+            for row in rows
+        ],
+        "page": current_page,
+        "page_size": page_size,
+        "total_count": total_count,
+        "total_pages": total_pages,
+    }
 
 
 def release_song(
