@@ -12,8 +12,10 @@ from typing import Any
 
 from werkzeug.security import generate_password_hash
 
-from .rtf import RTFError, parse_rtf, serialize_document
-
+try:
+    from .rtf import RTFError, parse_rtf, serialize_document
+except:
+    from rtf import RTFError, parse_rtf, serialize_document
 BUSY_TIMEOUT_MS = 30_000
 
 
@@ -323,7 +325,7 @@ def list_catalog(songs_path: str, words_path: str) -> list[dict[str, Any]]:
         }
     with connect_songs(songs_path, read_only=True) as songs:
         rows = songs.execute(
-            "SELECT rowid, title, author FROM song ORDER BY rowid"
+            "SELECT rowid, title, author FROM song ORDER BY song_item_uid, rowid"
         ).fetchall()
     return [
         {
