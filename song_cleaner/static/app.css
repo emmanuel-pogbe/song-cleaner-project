@@ -124,7 +124,8 @@ input::placeholder, textarea::placeholder { color: #708093; }
 .paragraph-row select { padding: 8px; font-size: .8rem; }
 .paragraph-row textarea { min-height: 43px; padding: 9px 10px; font-size: .92rem; }
 .paragraph-actions { display: flex; gap: 3px; }
-.paragraph-actions button { padding: 6px 7px; }
+.paragraph-actions button { padding: 6px 7px; white-space: nowrap; }
+.paragraph-actions .add-slide-inline { font-size: .74rem; }
 .remove-paragraph { color: var(--danger); }
 .editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 17px 0; }
 .editor-footer p { margin: 0; }
@@ -198,7 +199,8 @@ input::placeholder, textarea::placeholder { color: #708093; }
   .metadata-row, .comparison { grid-template-columns: 1fr; }
   .lyrics-toolbar, .editor-footer { align-items: flex-start; flex-direction: column; }
   .toolbar-actions { justify-content: flex-start; }
-  .paragraph-row { grid-template-columns: 92px minmax(0, 1fr) 34px; gap: 5px; }
+  .paragraph-row { grid-template-columns: 92px minmax(0, 1fr); gap: 5px; }
+  .paragraph-actions { grid-column: 2; justify-content: flex-end; }
   .admin-grid { grid-template-columns: 1fr; }
   .inventory-controls { grid-template-columns: 1fr; }
   .inventory-row { grid-template-columns: minmax(0, 1fr) auto; }

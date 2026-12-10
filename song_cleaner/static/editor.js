@@ -213,12 +213,22 @@
     textarea.setAttribute("aria-label", paragraph.kind === "label" ? "Section label text" : "Lyric text");
     const actions = document.createElement("div");
     actions.className = "paragraph-actions";
+    const addSlideButton = document.createElement("button");
+    addSlideButton.type = "button";
+    addSlideButton.className = "add-slide-inline";
+    addSlideButton.textContent = "＋ Slide";
+    addSlideButton.title = "Add a slide below this slide";
+    addSlideButton.setAttribute(
+      "aria-label",
+      "Add slide below this paragraph's slide"
+    );
+    addSlideButton.addEventListener("click", addSlide);
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "remove-paragraph";
     remove.textContent = "×";
     remove.setAttribute("aria-label", "Remove paragraph");
-    actions.append(remove);
+    actions.append(addSlideButton, remove);
     kind.addEventListener("focus", () => {
       state.selectUndoSnapshot = captureEditorSnapshot();
     });
@@ -238,6 +248,12 @@
     });
     textarea.addEventListener("beforeinput", beforeTextInput);
     textarea.addEventListener("input", afterTextInput);
+    textarea.addEventListener("keydown", (event) => {
+      if (event.ctrlKey && event.key === "Enter") {
+        event.preventDefault();
+        addSlide();
+      }
+    });
     remove.addEventListener("click", () => {
       recordUndo();
       const current = readContentFromEditor();
