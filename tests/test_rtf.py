@@ -14,6 +14,12 @@ RTF_SAMPLE = r"""{\rtf1\ansi\deff0\sdeasyworship2
 {\pard\qc\qdef\sdewparatemplatestyle101\plain\sdewtemplatestyle101\fs160{\*\sdfsreal 80}{\*\sdfsdef 80}\sdfsauto Second slide\par}
 }"""
 
+LEGACY_PARAGRAPH_RTF = r"""{\rtf1\ansi\deff0\deftab254{\fonttbl{\f0\fnil Arial;}}{\colortbl;}
+{\pard\li0\fi0\ri0\plain\f0\fntnamaut First line\par
+\li0\fi0\ri0\plain\f0\fntnamaut Second line\par
+\li0\fi0\ri0\plain\f0\fntnamaut \par
+\li0\fi0\ri0\plain\f0\fntnamaut Third line}}"""
+
 
 class RTFParserTests(unittest.TestCase):
     def test_labels_and_slide_markers_are_distinct(self):
@@ -53,6 +59,45 @@ class RTFParserTests(unittest.TestCase):
         reparsed = parse_rtf(output)
         self.assertEqual(len(reparsed["slides"]), 2)
         self.assertEqual(output.count(r"\sdslidemarker"), 1)
+
+    def test_legacy_paragraphs_in_one_group_use_blank_paragraphs_as_slide_breaks(self):
+        parsed = parse_rtf(LEGACY_PARAGRAPH_RTF, "slide-1,slide-2")
+        self.assertEqual(len(parsed["slides"]), 2)
+        self.assertEqual(
+            [
+                [paragraph["text"] for paragraph in slide["paragraphs"]]
+                for slide in parsed["slides"]
+            ],
+            [["First line", "Second line"], ["Third line"]],
+        )
+        self.assertEqual(len(parsed["_slide_uids"]), 2)
+        round_trip = parse_rtf(serialize_document(parsed), "slide-1,slide-2")
+        self.assertEqual(len(round_trip["slides"]), 2)
+
+    def test_local_reported_songs_and_neighbors_parse_with_matching_uids(self):
+        root = Path(__file__).resolve().parents[1]
+        words_path = root / "SongWords.db"
+        if not words_path.exists():
+            self.skipTest("Local SongWords.db is not present.")
+        song_ids = (20, 21, 22, 23, 25, 26, 27, 34, 35, 36)
+        conn = sqlite3.connect(words_path)
+        try:
+            placeholders = ",".join("?" for _ in song_ids)
+            rows = conn.execute(
+                f"""SELECT song_id, words, slide_uids FROM word
+                    WHERE song_id IN ({placeholders}) ORDER BY song_id""",
+                song_ids,
+            ).fetchall()
+        finally:
+            conn.close()
+        self.assertEqual({row[0] for row in rows}, set(song_ids))
+        for song_id, words, slide_uids in rows:
+            with self.subTest(song_id=song_id):
+                parsed = parse_rtf(words, slide_uids)
+                self.assertEqual(
+                    len(parsed["slides"]),
+                    len([uid for uid in slide_uids.split(",") if uid]),
+                )
 
     def test_real_easyworship_examples_preserve_labels_and_translation_paragraphs(self):
         root = Path(__file__).resolve().parents[1]

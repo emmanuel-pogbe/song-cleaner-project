@@ -93,7 +93,7 @@ Approval uses a single SQLite transaction across `Songs.db`, `SongWords.db`, and
 
 - Editor drafts and review state live only in `Users.db`; EasyWorship schemas are not extended.
 - A `word.song_id` joins to `song.rowid`; the two tables have independent rowids.
-- RTF paragraphs and slide boundaries are parsed separately. A paragraph without `\\sdslidemarker` remains on the current slide.
+- RTF paragraphs and slide boundaries are parsed separately. `\\sdslidemarker` starts a new slide; in legacy documents where several `\\par` paragraphs share one `{\pard...}` group, an empty paragraph separates slides. Other paragraphs remain on the current slide.
 - Approval resets `song.presentation_id` to zero, advances revision values, preserves the existing song identity UIDs, and refreshes the slide UIDs/revision metadata.
 - Administrators can download an authenticated ZIP with snapshots named `Songs.db` and `SongWords.db`; it excludes `Users.db`.
 

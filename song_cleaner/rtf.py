@@ -292,6 +292,44 @@ def _paragraph_info(group: str) -> dict[str, Any]:
     }
 
 
+def _split_paragraph_group(group: str) -> tuple[list[str], bool]:
+    body = group[1:-1]
+    segments: list[str] = []
+    start = 0
+    depth = 0
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char == "\\":
+            kind, token, end = _read_control(body, index)
+            if depth == 0 and kind == "word" and _control_parts(token)[0] == "par":
+                segments.append(body[start:index])
+                start = end
+            index = end
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth < 0:
+                raise RTFError("Unexpected closing brace in RTF paragraph.")
+        index += 1
+    if len(segments) <= 1:
+        return [group], False
+    trailing = body[start:]
+    if trailing.strip():
+        segments.append(trailing)
+    paragraphs: list[str] = []
+    for segment in segments:
+        formatted_segment = segment.lstrip(" \t\r\n")
+        if formatted_segment.startswith("\\"):
+            segment = formatted_segment
+        if not re.match(r"\\pard(?:\W|$)", segment.lstrip()):
+            segment = r"\pard" + segment
+        paragraphs.append("{" + segment + r"\par}")
+    return paragraphs, True
+
+
 def parse_rtf(rtf: str, slide_uids: str | None = None) -> dict[str, Any]:
     if not isinstance(rtf, str) or not rtf.strip():
         raise RTFError("Song lyrics are empty or not valid RTF text.")
@@ -303,7 +341,13 @@ def parse_rtf(rtf: str, slide_uids: str | None = None) -> dict[str, Any]:
             raise RTFError(
                 "Unsupported content appears between EasyWorship paragraphs."
             )
-    parsed = [_paragraph_info(group) for _, _, group in groups]
+    parsed: list[tuple[dict[str, Any], bool]] = []
+    for _, _, group in groups:
+        paragraphs, legacy_group = _split_paragraph_group(group)
+        parsed.extend(
+            (_paragraph_info(paragraph), legacy_group)
+            for paragraph in paragraphs
+        )
     header = rtf[: groups[0][0]]
     trailer = rtf[groups[-1][1] :]
     if not re.fullmatch(r"\s*}\s*", trailer):
@@ -322,7 +366,10 @@ def parse_rtf(rtf: str, slide_uids: str | None = None) -> dict[str, Any]:
             slides.append({"id": uuid.uuid4().hex, "paragraphs": current})
             current = []
 
-    for paragraph in parsed:
+    for paragraph, legacy_group in parsed:
+        if legacy_group and not paragraph["text"] and not paragraph["marker"]:
+            finish_slide()
+            continue
         if paragraph["marker"]:
             marker_template = marker_template or paragraph["prefix"]
             finish_slide()
