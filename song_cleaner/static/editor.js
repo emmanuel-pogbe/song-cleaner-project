@@ -249,9 +249,13 @@
     textarea.addEventListener("beforeinput", beforeTextInput);
     textarea.addEventListener("input", afterTextInput);
     textarea.addEventListener("keydown", (event) => {
-      if (event.ctrlKey && event.key === "Enter") {
+      if (event.key !== "Enter") return;
+      if (event.ctrlKey && !event.shiftKey) {
         event.preventDefault();
         addSlide();
+      } else if (event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        addParagraph("text");
       }
     });
     remove.addEventListener("click", () => {
