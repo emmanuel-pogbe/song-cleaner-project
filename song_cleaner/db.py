@@ -550,9 +550,11 @@ def approve_source_update(
             )
         slide_blob = word[0]["slide_revisions"]
         if slide_blob:
-            if len(slide_blob) != 8:
+            if len(slide_blob) % 8:
                 raise DatabaseError("Existing slide revision metadata is malformed.")
-            prior_revisions.append(struct.unpack("<Q", bytes(slide_blob))[0])
+            prior_revisions.extend(
+                struct.unpack(f"<{len(slide_blob) // 8}Q", bytes(slide_blob))
+            )
         revision_base = max([_filetime_revision(), *prior_revisions]) + 1
         slide_uids, layout_revisions, slide_revisions = _new_slide_metadata(
             content, revision_base

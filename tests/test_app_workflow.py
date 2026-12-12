@@ -179,6 +179,25 @@ class AppWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_draft_review_approval_updates_correct_rows_and_metadata(self):
+        layout_revisions = bytes.fromhex(
+            "0AE835667B73163A0AE836667B73163A0AE81A667B73163A"
+        )
+        slide_revisions = bytes.fromhex(
+            "0AE8F86B7B73163A0AE833767B73163A0AE81B667B73163A"
+        )
+        words_conn = sqlite3.connect(self.words)
+        words_conn.execute(
+            """UPDATE word
+               SET slide_layout_revisions = ?, slide_revisions = ?
+               WHERE song_id = 3164""",
+            (sqlite3.Binary(layout_revisions), sqlite3.Binary(slide_revisions)),
+        )
+        words_conn.commit()
+        words_conn.close()
+        previous_revision_max = max(
+            struct.unpack("<3Q", layout_revisions)
+            + struct.unpack("<3Q", slide_revisions)
+        )
         before_songs = hashlib.sha256(self.songs.read_bytes()).hexdigest()
         before_words = hashlib.sha256(self.words.read_bytes()).hexdigest()
         admin_token = self.csrf(self.admin, "/login")
@@ -279,6 +298,7 @@ class AppWorkflowTests(unittest.TestCase):
         self.assertEqual(updated_song["author"], "Reviewed author")
         self.assertEqual(updated_song["presentation_id"], 0)
         self.assertGreater(updated_song["layout_revision"], 0)
+        self.assertGreater(updated_song["layout_revision"], previous_revision_max)
         self.assertGreater(updated_song["revision"], 0)
         self.assertEqual(
             tuple(updated_song[name] for name in ("song_item_uid", "song_rev_uid", "song_uid")),
