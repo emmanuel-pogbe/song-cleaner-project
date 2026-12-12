@@ -202,8 +202,14 @@ def get_song(
     conn = connect_users(users_path)
     try:
         workflow = conn.execute(
-            """SELECT status, assigned_user_id, version
-               FROM song_workflow WHERE song_id = ?""",
+            """SELECT workflow.status, workflow.assigned_user_id, workflow.version,
+                      CASE WHEN workflow.status = 'changes_requested' THEN (
+                          SELECT reviews.feedback FROM reviews
+                          WHERE reviews.song_id = workflow.song_id
+                            AND reviews.decision = 'changes_requested'
+                          ORDER BY reviews.id DESC LIMIT 1
+                      ) END AS feedback
+               FROM song_workflow AS workflow WHERE workflow.song_id = ?""",
             (song_id,),
         ).fetchone()
         if workflow is None:
@@ -235,6 +241,7 @@ def get_song(
     return {
         "song_id": song_id,
         "status": workflow["status"],
+        "feedback": workflow["feedback"],
         "version": int(draft["version"]) if draft else 0,
         "source_token": source["source_token"],
         "content": public_content(content),

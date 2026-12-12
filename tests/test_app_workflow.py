@@ -178,6 +178,47 @@ class AppWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_editor_song_response_includes_feedback_only_when_changes_requested(self):
+        with connect_users(str(self.users)) as conn:
+            admin_id = conn.execute(
+                "SELECT id FROM users WHERE username = 'Admin900'"
+            ).fetchone()["id"]
+        editor = create_editor(
+            str(self.users), admin_id, "Editor456", "editor-password"
+        )
+        feedback = "Please correct the second verse."
+        with connect_users(str(self.users)) as conn:
+            conn.execute(
+                """UPDATE song_workflow
+                   SET status = 'changes_requested', assigned_user_id = ?
+                   WHERE song_id = 3164""",
+                (editor["id"],),
+            )
+            conn.execute(
+                """INSERT INTO reviews
+                   (song_id, editor_id, reviewer_id, draft_version, content_json,
+                    decision, feedback, submitted_at, resolved_at)
+                   VALUES (3164, ?, ?, 1, '{}', 'changes_requested', ?,
+                           '2026-01-01T00:00:00+00:00', '2026-01-01T00:01:00+00:00')""",
+                (editor["id"], admin_id, feedback),
+            )
+            conn.commit()
+        client = self.app.test_client()
+        self.login(client, "Editor456", "editor-password")
+
+        response = client.get("/api/songs/3164")
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(response.get_json()["feedback"], feedback)
+
+        with connect_users(str(self.users)) as conn:
+            conn.execute(
+                "UPDATE song_workflow SET status = 'in_progress' WHERE song_id = 3164"
+            )
+            conn.commit()
+        response = client.get("/api/songs/3164")
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertIsNone(response.get_json()["feedback"])
+
     def test_draft_review_approval_updates_correct_rows_and_metadata(self):
         layout_revisions = bytes.fromhex(
             "0AE835667B73163A0AE836667B73163A0AE81A667B73163A"

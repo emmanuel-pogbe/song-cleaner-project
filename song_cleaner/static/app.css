@@ -94,6 +94,7 @@ input::placeholder, textarea::placeholder { color: #708093; }
 .detail-pane h2 { overflow-wrap: anywhere; line-height: 1.35; }
 .detail-rule { height: 1px; background: var(--border); margin: 20px 0; }
 .status-badge { display: inline-flex; padding: 5px 9px; border-radius: 99px; background: #303b48; color: #cbd9e7; font-size: .72rem; }
+.detail-feedback { margin: 8px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .detail-list { display: grid; grid-template-columns: 1fr auto; gap: 9px; margin: 20px 0; font-size: .8rem; }
 .detail-list dt { color: var(--muted); }
 .detail-list dd { margin: 0; text-align: right; }

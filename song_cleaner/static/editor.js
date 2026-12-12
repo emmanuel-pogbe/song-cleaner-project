@@ -410,6 +410,9 @@
       byId("detail-title").textContent = result.content.title || `Song ${songId}`;
       byId("detail-author").textContent = result.content.author || "Author not listed";
       byId("detail-status").textContent = statusLabels[result.status] || result.status;
+      const feedback = byId("detail-feedback");
+      feedback.textContent = result.feedback ? `Admin says: ${result.feedback}` : "";
+      feedback.hidden = !result.feedback;
       byId("detail-id").textContent = String(songId);
       byId("detail-slides").textContent = String(result.content.slides.length);
       byId("detail-progress").textContent = state.editable ? "Editing available" : "Read only";
@@ -491,6 +494,7 @@
       byId("save-state").textContent = `Saved ${new Date(result.saved_at).toLocaleTimeString()}`;
       showMessage("Draft saved.");
       byId("detail-status").textContent = statusLabels.in_progress;
+      byId("detail-feedback").hidden = true;
       byId("detail-progress").textContent = "Editing in progress";
       const song = state.songs.find((item) => item.song_id === state.selectedSongId);
       if (song) song.status = "in_progress";
