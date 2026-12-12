@@ -6,6 +6,7 @@
   <div class="topbar-right">
     <span class="user-pill">Admin {{ user.username }}</span>
     <a class="quiet-link" href="{{ url_for('export_databases') }}">Download databases</a>
+    <button id="backup-databases" class="quiet" type="button">Backup Databases</button>
     <form method="post" action="{{ url_for('logout') }}">
       <input type="hidden" name="csrf_token" value="{{ session.get('_csrf_token', '') }}">
       <button class="quiet" type="submit">Sign out</button>
@@ -20,6 +21,7 @@
       <p class="muted">Review submissions before they are written to EasyWorship.</p>
     </div>
   </div>
+  <p id="backup-message" class="muted small" role="status" aria-live="polite" hidden></p>
   <section id="status-cards" class="status-cards" aria-label="Workflow status">
     <div class="status-card"><span>To do</span><strong id="stat-todo">—</strong></div>
     <div class="status-card"><span>Assigned</span><strong id="stat-assigned">—</strong></div>

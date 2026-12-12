@@ -557,6 +557,25 @@
     }
   });
 
+  byId("backup-databases").addEventListener("click", async () => {
+    const button = byId("backup-databases");
+    const message = byId("backup-message");
+    button.disabled = true;
+    message.hidden = false;
+    setMessage("backup-message", "Creating database backup…");
+    try {
+      const result = await api("/api/admin/backups", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setMessage("backup-message", `Backup created: ${result.backup}`);
+    } catch (error) {
+      setMessage("backup-message", error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   byId("refresh-reviews").addEventListener("click", () => {
     loadReviews();
     loadStats();

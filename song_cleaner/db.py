@@ -3,10 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import struct
+import tempfile
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -644,9 +647,6 @@ def approve_source_update(
 
 
 def snapshot_databases(songs_path: str, words_path: str) -> tuple[bytes, bytes]:
-    import tempfile
-    import shutil
-
     temporary_directory = tempfile.mkdtemp(prefix="song-cleaner-export-")
     lock_conn: sqlite3.Connection | None = None
     try:
@@ -671,3 +671,24 @@ def snapshot_databases(songs_path: str, words_path: str) -> tuple[bytes, bytes]:
             lock_conn.rollback()
             lock_conn.close()
         shutil.rmtree(temporary_directory, ignore_errors=True)
+
+
+def create_database_backup(
+    songs_path: str, words_path: str, backup_root: str
+) -> str:
+    try:
+        songs, words = snapshot_databases(songs_path, words_path)
+    except sqlite3.Error as exc:
+        raise DatabaseError(f"Could not snapshot source databases: {exc}") from exc
+
+    root = Path(backup_root).expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S-%f_UTC")
+    backup_name = f"{timestamp}_{uuid.uuid4().hex}"
+    backup_path = root / backup_name
+    with tempfile.TemporaryDirectory(prefix=".backup-", dir=root) as staging:
+        staging_path = Path(staging)
+        (staging_path / "Songs.db").write_bytes(songs)
+        (staging_path / "SongWords.db").write_bytes(words)
+        staging_path.rename(backup_path)
+    return backup_name

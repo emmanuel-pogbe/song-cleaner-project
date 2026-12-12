@@ -21,6 +21,7 @@ from flask import (
 from .db import (
     DatabaseError,
     connect_users,
+    create_database_backup,
     snapshot_databases,
 )
 from .rtf import RTFError
@@ -473,6 +474,19 @@ def register_routes(app: Flask) -> None:
             download_name="easyworship-databases.zip",
             max_age=0,
         )
+
+    @app.post("/api/admin/backups")
+    @_role_required("admin")
+    def backup_databases():
+        _, songs_path, words_path, backup_root = _settings()
+        try:
+            backup_name = create_database_backup(
+                songs_path, words_path, backup_root
+            )
+        except (DatabaseError, OSError):
+            current_app.logger.exception("Database backup failed")
+            return jsonify(error="Could not create database backup."), 500
+        return jsonify(backup=backup_name), 201
 
     @app.get("/healthz")
     def health():

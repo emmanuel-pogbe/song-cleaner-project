@@ -357,6 +357,47 @@ class AppWorkflowTests(unittest.TestCase):
                 set(archive.namelist()), {"Songs.db", "SongWords.db"}
             )
 
+    def test_admin_can_create_unique_timestamped_database_backups(self):
+        backup_root = Path(self.app.config["BACKUP_DIR"])
+        self.assertFalse(backup_root.exists())
+        self.login(self.admin, "Admin900", "initial-test-password")
+        csrf_token = self.csrf(self.admin, "/admin")
+
+        response = self.admin.post("/api/admin/backups")
+        self.assertEqual(response.status_code, 400)
+
+        backup_names = []
+        for _ in range(2):
+            response = self.admin.post(
+                "/api/admin/backups",
+                headers={"X-CSRF-Token": csrf_token},
+            )
+            self.assertEqual(response.status_code, 201, response.get_json())
+            backup_name = response.get_json()["backup"]
+            backup_names.append(backup_name)
+            backup_path = backup_root / backup_name
+            self.assertTrue(
+                re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{6}_UTC_[a-f0-9]{32}",
+                    backup_name,
+                )
+            )
+            self.assertEqual(
+                {path.name for path in backup_path.iterdir()},
+                {"Songs.db", "SongWords.db"},
+            )
+            for database_name in ("Songs.db", "SongWords.db"):
+                conn = sqlite3.connect(backup_path / database_name)
+                try:
+                    self.assertEqual(
+                        conn.execute("PRAGMA integrity_check").fetchone()[0],
+                        "ok",
+                    )
+                finally:
+                    conn.close()
+
+        self.assertEqual(len(set(backup_names)), 2)
+
     def test_source_and_workflow_changes_roll_back_together_on_word_write_failure(self):
         source = load_source_song(str(self.songs), str(self.words), 3164)
         with connect_users(str(self.users)) as conn:

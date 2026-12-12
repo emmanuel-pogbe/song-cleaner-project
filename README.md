@@ -53,7 +53,7 @@ Copy `.env.example` into a protected deployment environment and set unique value
 | `PORT` | No | Listening port; defaults to `8000`. |
 | `SESSION_COOKIE_SECURE` | No | Set `true` behind HTTPS; defaults to true in production and false in development. |
 | `TRUSTED_HOSTS` | No | Comma-separated allowed hostnames. Configure host validation at the reverse proxy as well. |
-| `BACKUP_DIR` | No | Reserved path for operational backups; defaults to `./var/backups`. |
+| `BACKUP_DIR` | No | Destination for timestamped administrator-created `Songs.db` and `SongWords.db` backups; defaults to `./var/backups`. The folder is created on the first backup. |
 
 Never put live passwords or secret keys in source control. Use a secret manager or protected environment configuration for production. The first admin's environment password is not rotated or reapplied on subsequent startups.
 
@@ -69,7 +69,7 @@ Mount a persistent **local** volume at `/var/lib/song-cleaner` and place the mat
   backups/
 ```
 
-The service account needs read/write access to the three database files and write access to the containing directory (SQLite may create journal files). Restrict the directory to the service account. Do not use a network filesystem for these SQLite files. Run one application deployment against a shared local volume; SQLite serializes writers, and approval/export operations require short exclusive coordination.
+The service account needs read/write access to the three database files, write access to their containing directory (SQLite may create journal files), and permission to create and write under `BACKUP_DIR`. The backup directory is created automatically when an administrator requests the first backup. Restrict these paths to the service account. Do not use a network filesystem for the SQLite databases. Run one application deployment against a shared local volume; SQLite serializes writers, and approval/export/backup operations require short exclusive coordination.
 
 Create a dedicated virtual environment and install dependencies:
 
@@ -87,7 +87,7 @@ gunicorn --workers 2 --threads 4 --bind 0.0.0.0:8000 main:app
 
 Keep Flask debug disabled, enforce HTTPS at the proxy, set `SESSION_COOKIE_SECURE=true`, restrict admin access at the network layer where practical, and expose `/healthz` for liveness and `/readyz` for database readiness. The app may start while the EasyWorship database files are still being copied to the volume; it will remain unready until both files are present, validated, and workflow rows are initialized. Never run the Flask development server in production.
 
-Approval uses a single SQLite transaction across `Songs.db`, `SongWords.db`, and `Users.db` so lyrics, song metadata, and workflow status change together. For SQLite's cross-database atomic commit, all three files must use a rollback journal; approval returns an error rather than writing if any database uses WAL mode. Do not change journal modes while the application is running. Keep backups before importing production databases, and test restore procedures before rollout.
+Approval uses a single SQLite transaction across `Songs.db`, `SongWords.db`, and `Users.db` so lyrics, song metadata, and workflow status change together. For SQLite's cross-database atomic commit, all three files must use a rollback journal; approval returns an error rather than writing if any database uses WAL mode. Do not change journal modes while the application is running. Use **Backup Databases** in the admin dashboard to create a timestamped pair of source-database snapshots under `BACKUP_DIR`; test restore procedures before rollout.
 
 ## Workflow and safety
 
