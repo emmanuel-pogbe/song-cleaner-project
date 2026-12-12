@@ -139,23 +139,201 @@
     }
   }
 
-  function appendPreview(target, content) {
-    target.replaceChildren();
-    for (const [index, slide] of content.slides.entries()) {
-      const section = document.createElement("div");
-      section.className = "preview-slide";
-      const header = document.createElement("strong");
-      header.className = "muted small";
-      header.textContent = `Slide ${index + 1}`;
-      section.append(header);
-      for (const paragraph of slide.paragraphs) {
-        const line = document.createElement("p");
-        line.textContent = paragraph.text || "(empty)";
-        if (paragraph.kind === "label") line.className = "preview-label";
-        section.append(line);
+  const maxDiffCells = 200000;
+
+  function flattenContent(content) {
+    return content.slides.flatMap((slide, slideIndex) =>
+      slide.paragraphs.map((paragraph) => ({
+        slideIndex,
+        kind: paragraph.kind || "text",
+        text: paragraph.text || "",
+      }))
+    );
+  }
+
+  function lcsMatches(left, right, key) {
+    const cells = (left.length + 1) * (right.length + 1);
+    if (cells > maxDiffCells) return null;
+
+    const width = right.length + 1;
+    const lengths = new Uint32Array(cells);
+    for (let i = left.length - 1; i >= 0; i -= 1) {
+      for (let j = right.length - 1; j >= 0; j -= 1) {
+        const index = i * width + j;
+        lengths[index] = key(left[i]) === key(right[j])
+          ? lengths[(i + 1) * width + j + 1] + 1
+          : Math.max(lengths[(i + 1) * width + j], lengths[index + 1]);
       }
-      target.append(section);
     }
+
+    const matches = [];
+    let i = 0;
+    let j = 0;
+    while (i < left.length && j < right.length) {
+      if (key(left[i]) === key(right[j])) {
+        matches.push([i, j]);
+        i += 1;
+        j += 1;
+      } else if (lengths[(i + 1) * width + j] >= lengths[i * width + j + 1]) {
+        i += 1;
+      } else {
+        j += 1;
+      }
+    }
+    return matches;
+  }
+
+  function alignDiff(left, right, key, shouldPair = () => true) {
+    let prefix = 0;
+    while (prefix < left.length && prefix < right.length &&
+      key(left[prefix]) === key(right[prefix])) {
+      prefix += 1;
+    }
+
+    let leftEnd = left.length;
+    let rightEnd = right.length;
+    while (leftEnd > prefix && rightEnd > prefix &&
+      key(left[leftEnd - 1]) === key(right[rightEnd - 1])) {
+      leftEnd -= 1;
+      rightEnd -= 1;
+    }
+
+    const matches = [];
+    for (let i = 0; i < prefix; i += 1) matches.push([i, i]);
+    const middleLeft = left.slice(prefix, leftEnd);
+    const middleRight = right.slice(prefix, rightEnd);
+    const middleMatches = lcsMatches(middleLeft, middleRight, key);
+    if (middleMatches) {
+      for (const [i, j] of middleMatches) matches.push([i + prefix, j + prefix]);
+    }
+
+    const rows = [];
+    let leftIndex = 0;
+    let rightIndex = 0;
+    const addGap = (leftLimit, rightLimit) => {
+      const paired = Math.min(leftLimit - leftIndex, rightLimit - rightIndex);
+      for (let i = 0; i < paired; i += 1) {
+        const oldItem = left[leftIndex++];
+        const newItem = right[rightIndex++];
+        if (shouldPair(oldItem, newItem)) {
+          rows.push({ left: oldItem, right: newItem, changed: true });
+        } else {
+          rows.push({ left: oldItem, right: null });
+          rows.push({ left: null, right: newItem });
+        }
+      }
+      while (leftIndex < leftLimit) rows.push({ left: left[leftIndex++], right: null });
+      while (rightIndex < rightLimit) rows.push({ left: null, right: right[rightIndex++] });
+    };
+
+    if (!middleMatches) {
+      for (let i = 0; i < prefix; i += 1) {
+        rows.push({ left: left[i], right: right[i], changed: false });
+      }
+      leftIndex = prefix;
+      rightIndex = prefix;
+      addGap(leftEnd, rightEnd);
+    } else {
+      for (const [leftMatch, rightMatch] of matches) {
+        addGap(leftMatch, rightMatch);
+        rows.push({ left: left[leftMatch], right: right[rightMatch], changed: false });
+        leftIndex = leftMatch + 1;
+        rightIndex = rightMatch + 1;
+      }
+      addGap(leftEnd, rightEnd);
+    }
+
+    while (leftIndex < left.length && rightIndex < right.length) {
+      rows.push({ left: left[leftIndex++], right: right[rightIndex++], changed: false });
+    }
+    while (leftIndex < left.length) rows.push({ left: left[leftIndex++], right: null });
+    while (rightIndex < right.length) rows.push({ left: null, right: right[rightIndex++] });
+    return rows;
+  }
+
+  function appendTextDiff(target, leftText, rightText, side) {
+    const leftTokens = leftText.match(/\s+|[^\s]+/g) || [];
+    const rightTokens = rightText.match(/\s+|[^\s]+/g) || [];
+    const rows = alignDiff(leftTokens, rightTokens, (token) => token);
+    for (const row of rows) {
+      const token = row[side];
+      if (token === null) continue;
+      const span = document.createElement("span");
+      span.textContent = token;
+      if (row.left === null) span.className = "diff-added-text";
+      else if (row.right === null) span.className = "diff-removed-text";
+      else if (row.changed) span.className = "diff-changed-text";
+      target.append(span);
+    }
+  }
+
+  function appendDiffSide(target, rows, side) {
+    target.replaceChildren();
+    let previousSlide = null;
+    for (const row of rows) {
+      const paragraph = row[side];
+      const line = document.createElement("p");
+      line.className = "diff-line";
+      if (!paragraph) {
+        line.classList.add("diff-placeholder");
+        line.setAttribute("aria-hidden", "true");
+        line.textContent = "\u00a0";
+        target.append(line);
+        continue;
+      }
+
+      if (paragraph.slideIndex !== previousSlide) {
+        const slideLabel = document.createElement("span");
+        slideLabel.className = "diff-slide-label";
+        slideLabel.textContent = `Slide ${paragraph.slideIndex + 1} · `;
+        line.append(slideLabel);
+        previousSlide = paragraph.slideIndex;
+      }
+      if (paragraph.kind === "label") line.classList.add("preview-label");
+
+      if (row.changed) {
+        line.classList.add("diff-changed");
+        appendTextDiff(line, row.left.text, row.right.text, side);
+      } else if (!row.left) {
+        line.classList.add("diff-added");
+        line.append(document.createTextNode(paragraph.text || "(empty)"));
+      } else if (!row.right) {
+        line.classList.add("diff-removed");
+        line.append(document.createTextNode(paragraph.text || "(empty)"));
+      } else {
+        line.append(document.createTextNode(paragraph.text || "(empty)"));
+      }
+      target.append(line);
+    }
+  }
+
+  function renderReviewDiff(original, submitted) {
+    const left = flattenContent(original);
+    const right = flattenContent(submitted);
+    const rows = alignDiff(
+      left,
+      right,
+      (paragraph) => `${paragraph.kind}\u0000${paragraph.text}`,
+      (oldParagraph, newParagraph) => {
+        if (oldParagraph.text === newParagraph.text) return true;
+        const oldWords = oldParagraph.text.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+        const newWords = newParagraph.text.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+        if (!oldWords.length || !newWords.length) return false;
+        const oldCounts = new Map();
+        for (const word of oldWords) oldCounts.set(word, (oldCounts.get(word) || 0) + 1);
+        let overlap = 0;
+        for (const word of newWords) {
+          const count = oldCounts.get(word) || 0;
+          if (count) {
+            overlap += 1;
+            oldCounts.set(word, count - 1);
+          }
+        }
+        return overlap / Math.max(oldWords.length, newWords.length) > 0.5;
+      }
+    );
+    appendDiffSide(byId("review-original"), rows, "left");
+    appendDiffSide(byId("review-submitted"), rows, "right");
   }
 
   async function loadReview(reviewId) {
@@ -168,8 +346,7 @@
       byId("review-byline").textContent = `Song ${result.song_id} · Submitted by ${result.editor_username} · ${new Date(result.submitted_at).toLocaleString()}`;
       byId("review-title-input").value = result.submitted.title || "";
       byId("review-author-input").value = result.submitted.author || "";
-      appendPreview(byId("review-original"), result.original);
-      appendPreview(byId("review-submitted"), result.submitted);
+      renderReviewDiff(result.original, result.submitted);
       byId("review-feedback").value = "";
       setMessage("review-message", "");
       await loadReviews();

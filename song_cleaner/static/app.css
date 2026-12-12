@@ -164,12 +164,27 @@ input::placeholder, textarea::placeholder { color: #708093; }
 .review-item strong, .review-item small { display: block; }
 .review-item small { margin-top: 5px; color: var(--muted); }
 .review-detail { min-height: 370px; }
+.diff-legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0 -4px; color: var(--muted); font-size: .78rem; }
+.diff-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.diff-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.diff-added-swatch { background: #1f6f43; }
+.diff-removed-swatch { background: #8b3038; }
+.diff-changed-swatch { background: #80641b; }
 .comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 16px 0; }
 .comparison section { min-width: 0; }
 .lyric-preview { min-height: 160px; max-height: 330px; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #171c23; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; font-size: .84rem; }
 .preview-slide { padding: 8px 0; border-bottom: 1px solid #303844; }
 .preview-slide:last-child { border-bottom: 0; }
 .preview-label { color: var(--warning); font-size: .75rem; font-weight: 700; }
+.diff-line { min-height: 1.55em; margin: 0; padding: 2px 6px; border-radius: 3px; }
+.diff-slide-label { color: var(--muted); font-size: .72rem; font-weight: 650; }
+.diff-added { background: #12361f; color: #b7e5c4; }
+.diff-removed { background: #421d22; color: #f2b8bd; text-decoration: line-through; text-decoration-color: #e87980; }
+.diff-changed { background: #3b3219; }
+.diff-changed-text { background: #574414; color: #ffe69c; border-radius: 2px; }
+.diff-added-text { background: #12361f; color: #b7e5c4; }
+.diff-removed-text { background: #421d22; color: #f2b8bd; text-decoration: line-through; text-decoration-color: #e87980; }
+.diff-placeholder { visibility: hidden; }
 .feedback-label { display: block; margin: 12px 0 7px; color: var(--muted); font-size: .82rem; }
 .review-detail .footer-actions { margin-top: 12px; }
 .account-card { margin-top: 14px; }
