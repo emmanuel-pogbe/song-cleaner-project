@@ -26,6 +26,11 @@ class WorkflowError(RuntimeError):
         self.status_code = status_code
 
 
+SONG_UNAVAILABLE_MESSAGE = (
+    "This song is no longer available. Reload the page to update your list."
+)
+
+
 def _audit(
     conn: sqlite3.Connection,
     actor_id: int,
@@ -213,9 +218,9 @@ def get_song(
             (song_id,),
         ).fetchone()
         if workflow is None:
-            raise WorkflowError("Song not found.", 404)
+            raise WorkflowError(SONG_UNAVAILABLE_MESSAGE, 404)
         if role != "admin" and workflow["assigned_user_id"] != user_id:
-            raise WorkflowError("Song not found.", 404)
+            raise WorkflowError(SONG_UNAVAILABLE_MESSAGE, 404)
         draft = conn.execute(
             "SELECT content_json, source_token, version FROM drafts WHERE song_id = ?",
             (song_id,),
@@ -224,7 +229,7 @@ def get_song(
         conn.close()
     source = load_source_song(songs_path, words_path, song_id)
     if source is None:
-        raise WorkflowError("Song lyrics record was not found.", 404)
+        raise WorkflowError(SONG_UNAVAILABLE_MESSAGE, 404)
     content = (
         json.loads(draft["content_json"])
         if draft and workflow["status"] != "approved"
@@ -267,7 +272,7 @@ def save_draft(
             (song_id,),
         ).fetchone()
         if workflow is None or workflow["assigned_user_id"] != user_id:
-            raise WorkflowError("Song not found.", 404)
+            raise WorkflowError(SONG_UNAVAILABLE_MESSAGE, 404)
         if workflow["status"] not in {"assigned", "in_progress", "changes_requested"}:
             raise WorkflowError("This song is not open for editing.", 409)
         current = conn.execute(
@@ -280,7 +285,7 @@ def save_draft(
             raise WorkflowError("Draft changed in another session; reload it.", 409)
         source = load_source_song(songs_path, words_path, song_id)
         if source is None:
-            raise WorkflowError("Song lyrics record was not found.", 404)
+            raise WorkflowError(SONG_UNAVAILABLE_MESSAGE, 404)
         if current and current["source_token"] != source["source_token"]:
             raise WorkflowError(
                 "The EasyWorship source changed since this draft was started.", 409
@@ -365,7 +370,7 @@ def submit_for_review(
             (song_id,),
         ).fetchone()
         if workflow is None or workflow["assigned_user_id"] != user_id:
-            raise WorkflowError("Song not found.", 404)
+            raise WorkflowError(SONG_UNAVAILABLE_MESSAGE, 404)
         if workflow["status"] not in {"in_progress", "changes_requested"}:
             raise WorkflowError("This song cannot be submitted in its current state.", 409)
         draft = conn.execute(

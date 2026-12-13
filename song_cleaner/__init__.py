@@ -11,6 +11,7 @@ from werkzeug.exceptions import HTTPException
 from .config import ConfigError, load_config
 from .db import (
     DatabaseError,
+    archive_default_songs,
     initialize_users_db,
     seed_workflow_rows,
     validate_source_databases,
@@ -48,6 +49,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         Path(app.config["SONGS_DB_PATH"]).expanduser().resolve(),
         Path(app.config["SONGWORDS_DB_PATH"]).expanduser().resolve(),
     )
+    default_songs_path = Path(
+        app.config.get("DEFAULT_SONGS_DB_PATH")
+        or source_paths[0].with_name("DefaultSongs.db")
+    ).expanduser().resolve()
+    default_words_path = Path(
+        app.config.get("DEFAULT_SONGWORDS_DB_PATH")
+        or source_paths[1].with_name("DefaultSongWords.db")
+    ).expanduser().resolve()
+    default_csv_path = Path(
+        app.config.get("DEFAULT_SONGS_CSV_PATH")
+        or Path(__file__).resolve().parents[1] / "default_easyworship_songs.csv"
+    ).expanduser().resolve()
     if any(
         user_path == source_path
         or (
@@ -58,8 +71,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         for source_path in source_paths
     ):
         raise ConfigError("Users.db must be a separate file from the EasyWorship databases.")
+    database_paths = (user_path, *source_paths, default_songs_path, default_words_path)
+    if len(set(database_paths)) != len(database_paths):
+        raise ConfigError(
+            "Users, source, and default song archive databases must all use different files."
+        )
 
     app.config.update(
+        DEFAULT_SONGS_DB_PATH=str(default_songs_path),
+        DEFAULT_SONGWORDS_DB_PATH=str(default_words_path),
+        DEFAULT_SONGS_CSV_PATH=str(default_csv_path),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         MAX_CONTENT_LENGTH=1_048_576,
@@ -94,6 +115,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 app.config["SONGS_DB_PATH"], app.config["SONGWORDS_DB_PATH"]
             ):
                 return False
+            archived_count = archive_default_songs(
+                app.config["USERS_DB_PATH"],
+                app.config["SONGS_DB_PATH"],
+                app.config["SONGWORDS_DB_PATH"],
+                app.config["DEFAULT_SONGS_DB_PATH"],
+                app.config["DEFAULT_SONGWORDS_DB_PATH"],
+                app.config["DEFAULT_SONGS_CSV_PATH"],
+            )
+            if archived_count is not None:
+                app.logger.info(
+                    "Archived and removed %d default EasyWorship songs.", archived_count
+                )
             seed_workflow_rows(
                 app.config["USERS_DB_PATH"],
                 app.config["SONGS_DB_PATH"],

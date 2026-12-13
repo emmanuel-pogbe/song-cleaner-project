@@ -33,6 +33,8 @@ The initial admin is created in `Users.db` on the first startup. Later starts do
 
 On startup, existing `Users.db` files are migrated from the legacy `login_number` column to `username` without changing account IDs, password hashes, roles, or active status. Back up `Users.db` before upgrading.
 
+On the first startup with both EasyWorship databases available, the app reads `default_easyworship_songs.csv` and matches songs by trimmed, case-insensitive title **and author**. Matching song and lyric rows are copied to `DefaultSongs.db` and `DefaultSongWords.db`, then removed from the source databases and from assignments, drafts, reviews, and song-related audit entries in `Users.db`. The source song indexes are rebuilt with the app's `UTF8_U_CI` collation and checked for integrity as part of that transaction. These archive files are created beside their corresponding source databases and must remain on the persistent volume. Once both archives are complete, later starts skip this cleanup; songs restored to the source databases afterward will not be removed again. A partial or conflicting archive causes startup to fail with an explicit error rather than overwriting archive data.
+
 The app can start before `Songs.db` and `SongWords.db` have been copied to the configured volume. In that case, liveness remains available, but `/readyz` returns `503` and song functionality is not ready. Once both files are present, the next application request or readiness probe validates them and initializes workflow rows automatically; no restart is required. Invalid files or schemas still prevent readiness and are reported in the application log.
 
 ## Configuration
@@ -66,6 +68,8 @@ Mount a persistent **local** volume at `/var/lib/song-cleaner` and place the mat
   Users.db
   Songs.db
   SongWords.db
+  DefaultSongs.db
+  DefaultSongWords.db
   backups/
 ```
 
@@ -87,7 +91,7 @@ gunicorn --workers 2 --threads 4 --bind 0.0.0.0:8000 main:app
 
 Keep Flask debug disabled, enforce HTTPS at the proxy, set `SESSION_COOKIE_SECURE=true`, restrict admin access at the network layer where practical, and expose `/healthz` for liveness and `/readyz` for database readiness. The app may start while the EasyWorship database files are still being copied to the volume; it will remain unready until both files are present, validated, and workflow rows are initialized. Never run the Flask development server in production.
 
-Approval uses a single SQLite transaction across `Songs.db`, `SongWords.db`, and `Users.db` so lyrics, song metadata, and workflow status change together. For SQLite's cross-database atomic commit, all three files must use a rollback journal; approval returns an error rather than writing if any database uses WAL mode. Do not change journal modes while the application is running. Use **Backup Databases** in the admin dashboard to create a timestamped pair of source-database snapshots under `BACKUP_DIR`; test restore procedures before rollout.
+First-run cleanup uses one SQLite transaction across `Songs.db`, `SongWords.db`, `Users.db`, `DefaultSongs.db`, and `DefaultSongWords.db`. All five must use a rollback-journal mode (DELETE, TRUNCATE, or PERSIST); startup refuses to clean up if any uses WAL mode. Approval likewise uses one transaction across its three databases (`Songs.db`, `SongWords.db`, and `Users.db`) and refuses to write in WAL mode. Do not change journal modes while the application is running. Use **Backup Databases** in the admin dashboard to create a timestamped pair of source-database snapshots under `BACKUP_DIR`; test restore procedures before rollout.
 
 ## Workflow and safety
 

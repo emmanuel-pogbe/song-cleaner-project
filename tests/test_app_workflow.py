@@ -738,6 +738,212 @@ class AppWorkflowTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(workflow_count, 26)
 
+    def test_default_songs_are_archived_removed_and_not_removed_again(self):
+        root = Path(self.temporary.name) / "default-song-cleanup"
+        root.mkdir()
+        songs_path = root / "Songs.db"
+        words_path = root / "SongWords.db"
+        users_path = root / "Users.db"
+        shutil.copy2(self.songs, songs_path)
+        shutil.copy2(self.words, words_path)
+        indexed_source = sqlite3.connect(songs_path)
+
+        def reverse_collation(left, right):
+            left_folded = left.casefold()
+            right_folded = right.casefold()
+            return (left_folded < right_folded) - (left_folded > right_folded)
+
+        indexed_source.create_collation("UTF8_U_CI", reverse_collation)
+        indexed_source.execute(
+            "CREATE INDEX test_song_title_idx ON song(title)"
+        )
+        indexed_source.close()
+        csv_path = root / "default-songs.csv"
+        csv_path.write_text(
+            "Song,Author\nTest Song 1,\nTest Song 2,Another Author\n",
+            encoding="utf-8",
+        )
+        initialize_users_db(str(users_path), "CleanupAdmin", "admin-password")
+        with connect_users(str(users_path)) as conn:
+            admin_id = conn.execute(
+                "SELECT id FROM users WHERE username = 'CleanupAdmin'"
+            ).fetchone()["id"]
+        editor = create_editor(
+            str(users_path), admin_id, "CleanupEditor", "editor-password"
+        )
+        with connect_users(str(users_path)) as conn:
+            cursor = conn.execute(
+                """INSERT INTO batches
+                   (user_id, requested_size, status, created_at)
+                   VALUES (?, 10, 'active', '2026-01-01T00:00:00+00:00')""",
+                (editor["id"],),
+            )
+            batch_id = cursor.lastrowid
+            unrelated_batch_id = conn.execute(
+                """INSERT INTO batches
+                   (user_id, requested_size, status, created_at)
+                   VALUES (?, 10, 'active', '2026-01-01T00:00:00+00:00')""",
+                (editor["id"],),
+            ).lastrowid
+            conn.execute(
+                """INSERT INTO song_workflow
+                   (song_id, status, assigned_user_id, batch_id, updated_at)
+                   VALUES (1, 'in_review', ?, ?, '2026-01-01T00:00:00+00:00')""",
+                (editor["id"], batch_id),
+            )
+            conn.execute(
+                """INSERT INTO drafts
+                   (song_id, editor_id, content_json, source_token, updated_at)
+                   VALUES (1, ?, '{}', 'source-token', '2026-01-01T00:00:00+00:00')""",
+                (editor["id"],),
+            )
+            conn.execute(
+                """INSERT INTO reviews
+                   (song_id, editor_id, draft_version, content_json, decision, submitted_at)
+                   VALUES (1, ?, 1, '{}', 'submitted', '2026-01-01T00:00:00+00:00')""",
+                (editor["id"],),
+            )
+            conn.execute(
+                """INSERT INTO audit_log
+                   (actor_id, action, song_id, created_at)
+                   VALUES (?, 'draft_saved', 1, '2026-01-01T00:00:00+00:00')""",
+                (editor["id"],),
+            )
+            conn.commit()
+
+        config = dict(self.app.config)
+        config.update(
+            USERS_DB_PATH=str(users_path),
+            SONGS_DB_PATH=str(songs_path),
+            SONGWORDS_DB_PATH=str(words_path),
+            DEFAULT_SONGS_DB_PATH=str(root / "DefaultSongs.db"),
+            DEFAULT_SONGWORDS_DB_PATH=str(root / "DefaultSongWords.db"),
+            DEFAULT_SONGS_CSV_PATH=str(csv_path),
+        )
+        app = create_app(config)
+        with connect_songs(str(songs_path), read_only=True) as conn:
+            self.assertIsNone(
+                conn.execute("SELECT 1 FROM song WHERE rowid = 1").fetchone()
+            )
+            self.assertIsNotNone(
+                conn.execute("SELECT 1 FROM song WHERE rowid = 2").fetchone()
+            )
+            self.assertEqual(
+                conn.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
+        words = sqlite3.connect(words_path)
+        self.assertIsNone(
+            words.execute("SELECT 1 FROM word WHERE song_id = 1").fetchone()
+        )
+        self.assertIsNotNone(
+            words.execute("SELECT 1 FROM word WHERE song_id = 2").fetchone()
+        )
+        words.close()
+
+        archived_songs = sqlite3.connect(root / "DefaultSongs.db")
+        self.assertEqual(
+            archived_songs.execute("SELECT rowid FROM song").fetchall(), [(1,)]
+        )
+        self.assertEqual(
+            archived_songs.execute(
+                "SELECT title, author FROM song WHERE rowid = 1"
+            ).fetchone(),
+            ("Test Song 1", ""),
+        )
+        archived_songs.close()
+        archived_words = sqlite3.connect(root / "DefaultSongWords.db")
+        self.assertEqual(
+            archived_words.execute("SELECT song_id FROM word").fetchall(), [(1,)]
+        )
+        self.assertEqual(
+            archived_words.execute(
+                "SELECT words FROM word WHERE song_id = 1"
+            ).fetchone(),
+            (TEST_RTF,),
+        )
+        archived_words.close()
+
+        with connect_users(str(users_path)) as conn:
+            for table in ("song_workflow", "drafts", "reviews", "audit_log"):
+                self.assertIsNone(
+                    conn.execute(
+                        f"SELECT 1 FROM {table} WHERE song_id = 1 LIMIT 1"
+                    ).fetchone()
+                )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT status FROM batches WHERE id = ?", (batch_id,)
+                ).fetchone()["status"],
+                "completed",
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT status FROM batches WHERE id = ?", (unrelated_batch_id,)
+                ).fetchone()["status"],
+                "active",
+            )
+
+        client = app.test_client()
+        self.login(client, "CleanupEditor", "editor-password")
+        response = client.get("/api/songs/1")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            response.get_json()["error"],
+            "This song is no longer available. Reload the page to update your list.",
+        )
+        csrf_token = self.csrf(client, "/")
+        response = client.post(
+            "/api/songs/1/submit",
+            json={"version": 1},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            response.get_json()["error"],
+            "This song is no longer available. Reload the page to update your list.",
+        )
+
+        archived_songs = sqlite3.connect(root / "DefaultSongs.db")
+        song_columns = [
+            row[1] for row in archived_songs.execute("PRAGMA table_info(song)")
+        ]
+        archived_song = archived_songs.execute(
+            "SELECT * FROM song WHERE rowid = 1"
+        ).fetchone()
+        archived_songs.close()
+        source_songs = connect_songs(str(songs_path))
+        source_songs.execute(
+            f"INSERT INTO song ({', '.join(song_columns)}) VALUES "
+            f"({', '.join('?' for _ in song_columns)})",
+            archived_song,
+        )
+        source_songs.commit()
+        source_songs.close()
+
+        archived_words = sqlite3.connect(root / "DefaultSongWords.db")
+        word_columns = [
+            row[1] for row in archived_words.execute("PRAGMA table_info(word)")
+        ]
+        archived_word = archived_words.execute(
+            "SELECT * FROM word WHERE song_id = 1"
+        ).fetchone()
+        archived_words.close()
+        source_words = sqlite3.connect(words_path)
+        source_words.execute(
+            f"INSERT INTO word ({', '.join(word_columns)}) VALUES "
+            f"({', '.join('?' for _ in word_columns)})",
+            archived_word,
+        )
+        source_words.commit()
+        source_words.close()
+
+        create_app(config)
+        source_songs = sqlite3.connect(songs_path)
+        self.assertIsNotNone(
+            source_songs.execute("SELECT 1 FROM song WHERE rowid = 1").fetchone()
+        )
+        source_songs.close()
+
 
 if __name__ == "__main__":
     unittest.main()

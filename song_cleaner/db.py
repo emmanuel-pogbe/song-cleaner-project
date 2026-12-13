@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -315,6 +316,302 @@ def seed_workflow_rows(
         raise
     finally:
         conn.close()
+
+
+def _read_default_song_list(csv_path: str) -> list[tuple[str, str]]:
+    try:
+        with open(csv_path, encoding="utf-8-sig", newline="") as source:
+            reader = csv.DictReader(source)
+            if not reader.fieldnames or not {"Song", "Author"}.issubset(
+                reader.fieldnames
+            ):
+                raise DatabaseError(
+                    "The default EasyWorship song list must contain Song and Author columns."
+                )
+            songs = [
+                (row["Song"].strip(), (row.get("Author") or "").strip())
+                for row in reader
+                if row.get("Song") and row["Song"].strip()
+            ]
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise DatabaseError(
+            f"Could not read the default EasyWorship song list at {csv_path}: {exc}"
+        ) from exc
+    if not songs:
+        raise DatabaseError(
+            f"The default EasyWorship song list is empty or invalid: {csv_path}"
+        )
+    return songs
+
+
+def _default_archive_state(path: str, table: str) -> str:
+    archive_path = Path(path)
+    if not archive_path.exists():
+        return "missing"
+    if not archive_path.is_file():
+        raise DatabaseError(
+            f"Default song archive path is not a regular file: {archive_path}"
+        )
+    archive: sqlite3.Connection | None = None
+    try:
+        uri = archive_path.resolve().as_uri() + "?mode=ro"
+        archive = sqlite3.connect(uri, uri=True)
+        tables = {
+            row[0]
+            for row in archive.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        marker = "_song_cleaner_archive"
+        if table in tables and marker in tables:
+            complete = archive.execute(
+                f"SELECT complete FROM {marker} LIMIT 1"
+            ).fetchone()
+            if complete and complete[0] == 1:
+                return "complete"
+        if tables - {"sqlite_sequence"}:
+            return "occupied"
+    except sqlite3.Error as exc:
+        raise DatabaseError(
+            f"Could not inspect default song archive {archive_path}: {exc}"
+        ) from exc
+    finally:
+        if archive is not None:
+            archive.close()
+    return "empty"
+
+
+def _attached_archive_state(
+    conn: sqlite3.Connection, schema: str, table: str
+) -> str:
+    tables = {
+        row[0]
+        for row in conn.execute(
+            f"SELECT name FROM {schema}.sqlite_master WHERE type = 'table'"
+        )
+    }
+    if table in tables and "_song_cleaner_archive" in tables:
+        complete = conn.execute(
+            f"SELECT complete FROM {schema}._song_cleaner_archive LIMIT 1"
+        ).fetchone()
+        if complete and complete[0] == 1:
+            return "complete"
+    if tables - {"sqlite_sequence"}:
+        return "occupied"
+    return "empty"
+
+
+def archive_default_songs(
+    users_path: str,
+    songs_path: str,
+    words_path: str,
+    default_songs_path: str,
+    default_words_path: str,
+    csv_path: str,
+) -> int | None:
+    songs_state = _default_archive_state(default_songs_path, "song")
+    words_state = _default_archive_state(default_words_path, "word")
+    if songs_state == words_state == "complete":
+        return None
+    if "complete" in {songs_state, words_state}:
+        raise DatabaseError(
+            "Only one default song archive is complete. Restore both DefaultSongs "
+            "and DefaultSongWords databases from the same startup before continuing."
+        )
+    if "occupied" in {songs_state, words_state}:
+        raise DatabaseError(
+            "A default song archive already contains data but is not marked complete. "
+            "Preserve or remove it manually before retrying startup."
+        )
+
+    default_songs = Path(default_songs_path).expanduser().resolve()
+    default_words = Path(default_words_path).expanduser().resolve()
+    paths = [
+        Path(users_path).expanduser().resolve(),
+        Path(songs_path).expanduser().resolve(),
+        Path(words_path).expanduser().resolve(),
+        default_songs,
+        default_words,
+    ]
+    if len(set(paths)) != len(paths):
+        raise DatabaseError(
+            "Users, source, and default song archive databases must all use different files."
+        )
+    try:
+        default_songs.parent.mkdir(parents=True, exist_ok=True)
+        default_words.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise DatabaseError(f"Could not create default song archive directory: {exc}") from exc
+    default_list = _read_default_song_list(csv_path)
+
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = connect_songs(songs_path)
+        conn.execute("ATTACH DATABASE ? AS songwords", (words_path,))
+        conn.execute("ATTACH DATABASE ? AS appdata", (users_path,))
+        conn.execute("ATTACH DATABASE ? AS defaultsongs", (str(default_songs),))
+        conn.execute("ATTACH DATABASE ? AS defaultwords", (str(default_words),))
+        modes = {
+            str(conn.execute(f"PRAGMA {schema}.journal_mode").fetchone()[0]).lower()
+            for schema in (
+                "main",
+                "songwords",
+                "appdata",
+                "defaultsongs",
+                "defaultwords",
+            )
+        }
+        if not modes.issubset({"delete", "truncate", "persist"}):
+            raise DatabaseError(
+                "Default song cleanup requires all five databases to use a "
+                "rollback-journal mode (DELETE, TRUNCATE, or PERSIST) for an atomic update."
+            )
+        conn.execute("BEGIN IMMEDIATE")
+
+        songs_state = _attached_archive_state(conn, "defaultsongs", "song")
+        words_state = _attached_archive_state(conn, "defaultwords", "word")
+        if songs_state == words_state == "complete":
+            conn.rollback()
+            return None
+        if "complete" in {songs_state, words_state}:
+            raise DatabaseError(
+                "Only one default song archive is complete. Restore both DefaultSongs "
+                "and DefaultSongWords databases from the same startup before continuing."
+            )
+        if "occupied" in {songs_state, words_state}:
+            raise DatabaseError(
+                "A default song archive already contains data but is not marked complete. "
+                "Preserve or remove it manually before retrying startup."
+            )
+
+        conn.execute(
+            """CREATE TEMP TABLE default_song_titles (
+                   title TEXT COLLATE UTF8_U_CI NOT NULL,
+                   author TEXT COLLATE UTF8_U_CI NOT NULL
+               )"""
+        )
+        conn.executemany(
+            "INSERT INTO temp.default_song_titles(title, author) VALUES (?, ?)",
+            default_list,
+        )
+        conn.execute(
+            """CREATE TEMP TABLE default_song_ids (
+                   song_id INTEGER PRIMARY KEY
+               )"""
+        )
+        conn.execute(
+            """INSERT OR IGNORE INTO temp.default_song_ids(song_id)
+               SELECT song.rowid
+               FROM main.song AS song NOT INDEXED
+               JOIN temp.default_song_titles AS defaults
+                 ON TRIM(song.title) COLLATE UTF8_U_CI = defaults.title
+                AND TRIM(COALESCE(song.author, '')) COLLATE UTF8_U_CI = defaults.author"""
+        )
+        song_count = int(
+            conn.execute("SELECT COUNT(*) FROM temp.default_song_ids").fetchone()[0]
+        )
+        conn.execute(
+            """CREATE TEMP TABLE default_batch_ids (
+                   batch_id INTEGER PRIMARY KEY
+               )"""
+        )
+        conn.execute(
+            """INSERT OR IGNORE INTO temp.default_batch_ids(batch_id)
+               SELECT batch_id FROM appdata.song_workflow
+               WHERE song_id IN (SELECT song_id FROM temp.default_song_ids)
+                 AND batch_id IS NOT NULL"""
+        )
+
+        conn.execute(
+            "CREATE TABLE defaultsongs.song AS SELECT * FROM main.song WHERE 0"
+        )
+        conn.execute(
+            """INSERT INTO defaultsongs.song
+               SELECT * FROM main.song
+               WHERE rowid IN (SELECT song_id FROM temp.default_song_ids)"""
+        )
+        conn.execute(
+            "CREATE TABLE defaultwords.word AS SELECT * FROM songwords.word WHERE 0"
+        )
+        conn.execute(
+            """INSERT INTO defaultwords.word
+               SELECT * FROM songwords.word
+               WHERE song_id IN (SELECT song_id FROM temp.default_song_ids)"""
+        )
+        for schema in ("defaultsongs", "defaultwords"):
+            conn.execute(
+                f"""CREATE TABLE {schema}._song_cleaner_archive (
+                       complete INTEGER NOT NULL,
+                       song_count INTEGER NOT NULL
+                   )"""
+            )
+            conn.execute(
+                f"INSERT INTO {schema}._song_cleaner_archive VALUES (1, ?)",
+                (song_count,),
+            )
+
+        conn.execute("REINDEX main.song")
+        conn.execute(
+            """DELETE FROM appdata.reviews
+               WHERE song_id IN (SELECT song_id FROM temp.default_song_ids)"""
+        )
+        conn.execute(
+            """DELETE FROM appdata.drafts
+               WHERE song_id IN (SELECT song_id FROM temp.default_song_ids)"""
+        )
+        conn.execute(
+            """DELETE FROM appdata.audit_log
+               WHERE song_id IN (SELECT song_id FROM temp.default_song_ids)"""
+        )
+        conn.execute(
+            """DELETE FROM appdata.song_workflow
+               WHERE song_id IN (SELECT song_id FROM temp.default_song_ids)"""
+        )
+        conn.execute(
+            """UPDATE appdata.batches
+               SET status = 'completed', completed_at = ?
+               WHERE status = 'active'
+                 AND id IN (SELECT batch_id FROM temp.default_batch_ids)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM appdata.song_workflow
+                     WHERE song_workflow.batch_id = batches.id
+                       AND song_workflow.status != 'approved'
+                 )""",
+            (utc_now(),),
+        )
+        conn.execute(
+            """DELETE FROM songwords.word
+               WHERE song_id IN (SELECT song_id FROM temp.default_song_ids)"""
+        )
+        conn.execute(
+            """DELETE FROM main.song
+               WHERE rowid IN (SELECT song_id FROM temp.default_song_ids)"""
+        )
+        integrity = conn.execute("PRAGMA main.integrity_check").fetchall()
+        if len(integrity) != 1 or integrity[0][0] != "ok":
+            detail = "; ".join(str(row[0]) for row in integrity[:5])
+            raise DatabaseError(
+                f"Songs.db failed its integrity check after default song cleanup: {detail}"
+            )
+        conn.commit()
+        return song_count
+    except DatabaseError:
+        if conn is not None:
+            conn.rollback()
+        raise
+    except sqlite3.Error as exc:
+        if conn is not None:
+            conn.rollback()
+        raise DatabaseError(
+            f"Could not archive and remove default EasyWorship songs: {exc}"
+        ) from exc
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        raise
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def list_catalog(songs_path: str, words_path: str) -> list[dict[str, Any]]:
