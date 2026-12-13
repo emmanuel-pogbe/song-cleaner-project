@@ -18,6 +18,11 @@ class ConfigTests(unittest.TestCase):
         config = load_config(self.environment)
         self.assertEqual(config["ADMIN_USERNAME"], "Admin2026")
         self.assertEqual(config["ADMIN_INITIAL_PASSWORD"], "pass")
+        self.assertEqual(config["SIGNUP_SECRET_CODE"], "")
+
+    def test_loads_optional_signup_secret_code(self):
+        environment = {**self.environment, "SIGNUP_SECRET_CODE": "private-code"}
+        self.assertEqual(load_config(environment)["SIGNUP_SECRET_CODE"], "private-code")
 
     def test_rejects_short_or_non_alphanumeric_admin_username(self):
         for username in ("abc", "Admin-2026"):

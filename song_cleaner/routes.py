@@ -150,6 +150,44 @@ def register_routes(app: Flask) -> None:
         )
         return redirect(url_for("home"))
 
+    @app.post("/signup")
+    def signup_post():
+        expected_code = current_app.config.get("SIGNUP_SECRET_CODE", "")
+        signup_code = request.form.get("signup_code", "")
+        if (
+            not isinstance(expected_code, str)
+            or not expected_code
+            or not secrets.compare_digest(
+                signup_code.encode("utf-8"), expected_code.encode("utf-8")
+            )
+        ):
+            session.setdefault("_csrf_token", secrets.token_urlsafe(32))
+            return render_template(
+                "login.html",
+                error="Oops... the sign-up code is incorrect. what's the best subunit in the world?",
+                signup_open=True,
+            ), 403
+
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        users_path, _, _, _ = _settings()
+        try:
+            user = create_editor(users_path, None, username, password)
+        except WorkflowError as error:
+            session.setdefault("_csrf_token", secrets.token_urlsafe(32))
+            return render_template(
+                "login.html", error=str(error), signup_open=True
+            ), error.status_code
+
+        session.clear()
+        session.update(
+            user_id=user["id"],
+            username=user["username"],
+            role=user["role"],
+            _csrf_token=secrets.token_urlsafe(32),
+        )
+        return redirect(url_for("home"))
+
     @app.post("/logout")
     @_login_required
     def logout():

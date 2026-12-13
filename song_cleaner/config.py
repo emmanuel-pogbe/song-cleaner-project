@@ -57,6 +57,7 @@ def load_config(environ: Mapping[str, str] | None = None) -> dict[str, object]:
     config.update(
         APP_ENV=app_env,
         DEBUG=_bool(env.get("FLASK_DEBUG", "false")),
+        SIGNUP_SECRET_CODE=env.get("SIGNUP_SECRET_CODE", ""),
         HOST=env.get("HOST", "127.0.0.1"),
         PORT=_positive_int(env.get("PORT", "8000"), "PORT"),
         SESSION_COOKIE_SECURE=secure_cookie,

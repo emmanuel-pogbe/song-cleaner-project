@@ -20,6 +20,23 @@
       </div>
       <button id="refresh-queue" class="icon-button" type="button" aria-label="Refresh queue">↻</button>
     </div>
+    <section class="editor-work-stats" aria-label="Your song workload">
+      <div class="editor-work-stat">
+        <span>To do</span>
+        <strong id="todo-count">0 / 50</strong>
+      </div>
+      <div class="editor-work-stat">
+        <span>In review</span>
+        <strong id="in-review-count">0</strong>
+      </div>
+      <div class="editor-work-stat">
+        <span>Approved</span>
+        <strong id="approved-count">0</strong>
+      </div>
+    </section>
+    <p id="claim-limit-message" class="muted small claim-limit-message" role="status" hidden>
+      Finish or submit songs to claim more.
+    </p>
     <div class="claim-row">
       <label for="batch-size">Claim batch</label>
       <select id="batch-size" aria-label="Songs per batch">

@@ -17,6 +17,23 @@
              autocomplete="current-password" required minlength="4">
       <button class="primary wide" type="submit">Sign in</button>
     </form>
+    <details class="signup-panel"{% if signup_open %} open{% endif %}>
+      <summary style="cursor: pointer; margin-top: 10px;">New user? Sign up now instead.</summary>
+      <form method="post" action="{{ url_for('signup_post') }}">
+        <input type="hidden" name="csrf_token" value="{{ session.get('_csrf_token', '') }}">
+        <label for="signup-username">Username</label>
+        <input id="signup-username" name="username" type="text"
+               autocomplete="username" required pattern="[A-Za-z0-9]{4,32}"
+               minlength="4" maxlength="32">
+        <label for="signup-password">Password</label>
+        <input id="signup-password" name="password" type="password"
+               autocomplete="new-password" required minlength="4">
+        <label for="signup-code">Secret sign-up code</label>
+        <input id="signup-code" name="signup_code" type="password"
+               autocomplete="off" required>
+        <button class="primary wide" type="submit">Create editor account</button>
+      </form>
+    </details>
   </section>
 </main>
 {% endblock %}

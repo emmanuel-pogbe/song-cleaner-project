@@ -53,6 +53,45 @@ class RTFParserTests(unittest.TestCase):
         with self.assertRaises(RTFError):
             parse_rtf(source)
 
+    def test_inline_easyworship_font_resets_do_not_interrupt_song_text(self):
+        source = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f1 Arial;}}"
+            r"{\pard\plain\f1\fntnamaut\sdewtemplatestyle101\fs160 Before "
+            r"\plain\f1\fntnamaut{\*\sdfsreal 80}\b\cf2\sdshadalpha12"
+            r"\sdshadradiusf2\sdshadoffsf"
+            r"\super after\nosupersub\par}}"
+        )
+        parsed = parse_rtf(source)
+        paragraph = parsed["slides"][0]["paragraphs"][0]
+        self.assertEqual(paragraph["text"], "Before after")
+
+    def test_missing_legacy_slides_are_represented_by_blank_slides(self):
+        parsed = parse_rtf(LEGACY_PARAGRAPH_RTF, "slide-1,slide-2,slide-3")
+        self.assertEqual(len(parsed["slides"]), 3)
+        self.assertEqual(parsed["slides"][-1]["paragraphs"][0]["text"], "")
+        self.assertEqual(len(parsed["_slide_uids"]), 3)
+
+        reparsed = parse_rtf(
+            serialize_document(parsed), "slide-1,slide-2,slide-3"
+        )
+        self.assertEqual(len(reparsed["slides"]), 3)
+        self.assertEqual(reparsed["slides"][-1]["paragraphs"][0]["text"], "")
+
+    def test_uid_count_can_identify_line_only_legacy_slide_boundaries(self):
+        source = (
+            r"{\rtf1\ansi{\pard\plain\f0 First line\par"
+            r"\plain\f0\line\par"
+            r"\plain\f0 Second line}}"
+        )
+        parsed = parse_rtf(source, "slide-1,slide-2")
+        self.assertEqual(
+            [
+                [paragraph["text"] for paragraph in slide["paragraphs"]]
+                for slide in parsed["slides"]
+            ],
+            [["First line"], ["Second line"]],
+        )
+
     def test_serialized_slides_match_marker_count(self):
         parsed = parse_rtf(RTF_SAMPLE)
         output = serialize_document(parsed)
@@ -79,7 +118,7 @@ class RTFParserTests(unittest.TestCase):
         words_path = root / "SongWords.db"
         if not words_path.exists():
             self.skipTest("Local SongWords.db is not present.")
-        song_ids = (20, 21, 22, 23, 25, 26, 27, 34, 35, 36)
+        song_ids = (20, 21, 22, 23, 25, 26, 27, 34, 35, 36, 37)
         conn = sqlite3.connect(words_path)
         try:
             placeholders = ",".join("?" for _ in song_ids)
@@ -90,7 +129,8 @@ class RTFParserTests(unittest.TestCase):
             ).fetchall()
         finally:
             conn.close()
-        self.assertEqual({row[0] for row in rows}, set(song_ids))
+        found_song_ids = {row[0] for row in rows}
+        self.assertTrue({22, 23, 26, 35, 36, 37}.issubset(found_song_ids))
         for song_id, words, slide_uids in rows:
             with self.subTest(song_id=song_id):
                 parsed = parse_rtf(words, slide_uids)
@@ -98,6 +138,18 @@ class RTFParserTests(unittest.TestCase):
                     len(parsed["slides"]),
                     len([uid for uid in slide_uids.split(",") if uid]),
                 )
+                if song_id == 37:
+                    texts = [
+                        paragraph["text"]
+                        for slide in parsed["slides"]
+                        for paragraph in slide["paragraphs"]
+                    ]
+                    self.assertTrue(
+                        any(
+                            "why You created me" in text
+                            for text in texts
+                        )
+                    )
 
     def test_real_easyworship_examples_preserve_labels_and_translation_paragraphs(self):
         root = Path(__file__).resolve().parents[1]

@@ -22,6 +22,7 @@ $env:SONGS_DB_PATH = (Join-Path $PWD "backup\Songs.db")
 $env:SONGWORDS_DB_PATH = (Join-Path $PWD "backup\SongWords.db")
 $env:ADMIN_USERNAME = "Admin900"
 $env:ADMIN_INITIAL_PASSWORD = "Replace-this-with-a-long-password"
+$env:SIGNUP_SECRET_CODE = "Replace-this-with-a-private-sign-up-code"
 $env:APP_ENV = "development"
 $env:SESSION_COOKIE_SECURE = "false"
 python main.py
@@ -29,7 +30,7 @@ python main.py
 
 Open `http://127.0.0.1:8000`. The development server is not suitable for production. The sample EasyWorship databases are ignored by Git and should be treated as test inputs; run approval tests against copies only.
 
-The initial admin is created in `Users.db` on the first startup. Later starts do not replace that account's password. Usernames must be 4-32 alphanumeric characters; passwords must be at least 4 characters. Admins can create editor accounts and promote editors to administrators from the dashboard. Promotion is audited and takes effect immediately, including for a promoted user's existing session; admin accounts cannot be deactivated from the dashboard. Passwords should be shared with users securely.
+The initial admin is created in `Users.db` on the first startup. Later starts do not replace that account's password. Usernames must be 4-32 alphanumeric characters; passwords must be at least 4 characters. New editors can register from the sign-in page with the configured sign-up code; they are signed in as editors immediately and appear in the admin dashboard. Admins can continue creating editor accounts and promote editors to administrators from the dashboard. Registration and promotion are audited; promotion takes effect immediately, including for a promoted user's existing session. Admin accounts cannot be deactivated from the dashboard. Passwords and the sign-up code should be shared securely.
 
 On startup, existing `Users.db` files are migrated from the legacy `login_number` column to `username` without changing account IDs, password hashes, roles, or active status. Back up `Users.db` before upgrading.
 
@@ -49,6 +50,7 @@ Copy `.env.example` into a protected deployment environment and set unique value
 | `SONGWORDS_DB_PATH` | Yes | Path to the matching EasyWorship lyrics database. |
 | `ADMIN_USERNAME` | Yes | Initial admin username; 4-32 alphanumeric characters. The deprecated `ADMIN_LOGIN_NUMBER` name remains accepted as a compatibility fallback. |
 | `ADMIN_INITIAL_PASSWORD` | Yes | Initial password used only if that admin does not already exist; minimum 4 characters. |
+| `SIGNUP_SECRET_CODE` | No | Private code required for self-service editor sign-up. If unset, public sign-up is disabled. |
 | `APP_ENV` | No | `production` enables secure session cookies by default. |
 | `FLASK_DEBUG` | No | Defaults to `false`; do not enable in production. |
 | `HOST` | No | Bind address; defaults to `127.0.0.1`. |
@@ -96,6 +98,7 @@ First-run cleanup uses one SQLite transaction across `Songs.db`, `SongWords.db`,
 ## Workflow and safety
 
 - Editor drafts and review state live only in `Users.db`; EasyWorship schemas are not extended.
+- Editors can have at most 50 songs assigned, in progress, or returned for changes at a time. A batch that would exceed the limit is reduced to the remaining capacity; songs in review or already approved do not count toward the limit. The editor queue shows counts for to-do, in-review, and approved songs.
 - A `word.song_id` joins to `song.rowid`; the two tables have independent rowids.
 - RTF paragraphs and slide boundaries are parsed separately. `\\sdslidemarker` starts a new slide; in legacy documents where several `\\par` paragraphs share one `{\pard...}` group, an empty paragraph separates slides. Other paragraphs remain on the current slide.
 - Approval resets `song.presentation_id` to zero, advances revision values, preserves the existing song identity UIDs, and refreshes the slide UIDs/revision metadata.
@@ -110,3 +113,14 @@ python -m unittest discover -s tests -v
 ```
 
 Tests create temporary copies of the sample databases and must never mutate `backup\Songs.db` or `backup\SongWords.db`.
+
+Before deploying an EasyWorship database, scan every lyrics row and verify
+parse/serialize round trips:
+
+```powershell
+python check_rtf_database.py --database .\SongWords.db --log-file .\rtf-check.log
+```
+
+The checker continues past invalid rows, logs their song IDs, and exits with a
+nonzero status if any row fails. Treat failures as a deployment blocker and
+review the log; it does not modify the source database.

@@ -6,6 +6,7 @@
     version: 0,
     content: null,
     editable: false,
+    claiming: false,
     undoStack: [],
     lastFocusedParagraphId: null,
     typingGroupActive: false,
@@ -22,6 +23,7 @@
     changes_requested: "Changes requested",
     approved: "Approved",
   };
+  const activeTodoStatuses = new Set(["assigned", "in_progress", "changes_requested"]);
   const makeId = () => window.crypto && crypto.randomUUID
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -148,6 +150,7 @@
   }
 
   function renderQueue() {
+    updateWorkStats();
     const list = byId("queue-list");
     const search = byId("song-search").value.trim().toLowerCase();
     list.replaceChildren();
@@ -180,6 +183,21 @@
       button.addEventListener("click", () => loadSong(song.song_id));
       list.append(button);
     }
+  }
+
+  function updateWorkStats() {
+    const counts = { todo: 0, in_review: 0, approved: 0 };
+    for (const song of state.songs) {
+      if (activeTodoStatuses.has(song.status)) counts.todo += 1;
+      else if (song.status === "in_review") counts.in_review += 1;
+      else if (song.status === "approved") counts.approved += 1;
+    }
+    byId("todo-count").textContent = `${counts.todo} / 50`;
+    byId("in-review-count").textContent = String(counts.in_review);
+    byId("approved-count").textContent = String(counts.approved);
+    const atLimit = counts.todo >= 50;
+    byId("claim-limit-message").hidden = !atLimit;
+    byId("claim-batch").disabled = state.claiming || atLimit;
   }
 
   async function refreshQueue() {
@@ -536,8 +554,8 @@
   }
 
   byId("claim-batch").addEventListener("click", async () => {
-    const button = byId("claim-batch");
-    button.disabled = true;
+    state.claiming = true;
+    updateWorkStats();
     byId("queue-message").textContent = "Claiming songs…";
     try {
       const result = await api("/api/batches", {
@@ -548,9 +566,12 @@
       byId("queue-message").textContent = `Claimed ${result.claimed_count} song${result.claimed_count === 1 ? "" : "s"}.`;
       if (result.songs.length) loadSong(result.songs[0].song_id);
     } catch (error) {
-      byId("queue-message").textContent = error.message;
+      const message = error.message;
+      await refreshQueue();
+      byId("queue-message").textContent = message;
     } finally {
-      button.disabled = false;
+      state.claiming = false;
+      updateWorkStats();
     }
   });
   byId("refresh-queue").addEventListener("click", refreshQueue);

@@ -63,6 +63,14 @@ h3 { font-size: .9rem; }
 }
 .pane-heading { margin-bottom: 16px; }
 .icon-button { min-width: 36px; padding: 6px; font-size: 1.1rem; }
+.editor-work-stats { display: grid; gap: 6px; margin: 0 0 10px; }
+.editor-work-stat {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel); color: var(--muted); font-size: .76rem;
+}
+.editor-work-stat strong { color: var(--text); font-size: .92rem; }
+.claim-limit-message { margin: -2px 0 10px; }
 .claim-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 12px; }
 .claim-row label { grid-column: 1 / -1; color: var(--muted); font-size: .78rem; }
 .claim-row select { width: 100%; }

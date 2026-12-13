@@ -20,6 +20,9 @@ from .db import (
 from .rtf import RTFError, normalize_content, public_content
 
 
+MAX_ACTIVE_EDITOR_SONGS = 50
+
+
 class WorkflowError(RuntimeError):
     def __init__(self, message: str, status_code: int = 400) -> None:
         super().__init__(message)
@@ -33,7 +36,7 @@ SONG_UNAVAILABLE_MESSAGE = (
 
 def _audit(
     conn: sqlite3.Connection,
-    actor_id: int,
+    actor_id: int | None,
     action: str,
     song_id: int | None = None,
     details: dict[str, Any] | None = None,
@@ -113,6 +116,21 @@ def claim_batch(
     claimed: list[int] = []
     try:
         conn.execute("BEGIN IMMEDIATE")
+        active_count = int(
+            conn.execute(
+                """SELECT COUNT(*) FROM song_workflow
+                   WHERE assigned_user_id = ?
+                     AND status IN ('assigned', 'in_progress', 'changes_requested')""",
+                (user_id,),
+            ).fetchone()[0]
+        )
+        remaining_capacity = MAX_ACTIVE_EDITOR_SONGS - active_count
+        if remaining_capacity <= 0:
+            raise WorkflowError(
+                "You already have 50 songs to do. Finish or submit some before claiming more.",
+                409,
+            )
+        claim_limit = min(size, remaining_capacity)
         cursor = conn.execute(
             """INSERT INTO batches(user_id, requested_size, status, created_at)
                VALUES (?, ?, 'active', ?)""",
@@ -120,7 +138,7 @@ def claim_batch(
         )
         batch_id = int(cursor.lastrowid)
         for song_id in source_ids:
-            if len(claimed) >= size:
+            if len(claimed) >= claim_limit:
                 break
             updated = conn.execute(
                 """UPDATE song_workflow
@@ -663,7 +681,7 @@ def request_changes(
 
 
 def create_editor(
-    users_path: str, actor_id: int, username: str, password: str
+    users_path: str, actor_id: int | None, username: str, password: str
 ) -> dict[str, Any]:
     if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9]{4,32}", username):
         raise WorkflowError("Username must be 4 to 32 alphanumeric characters.", 422)
@@ -680,7 +698,12 @@ def create_editor(
             (username, generate_password_hash(password), now, now),
         )
         user_id = int(cursor.lastrowid)
-        _audit(conn, actor_id, "editor_created", details={"user_id": user_id})
+        _audit(
+            conn,
+            actor_id,
+            "editor_self_registered" if actor_id is None else "editor_created",
+            details={"user_id": user_id},
+        )
         conn.commit()
         return {"id": user_id, "username": username, "role": "editor", "active": True}
     except sqlite3.IntegrityError as exc:

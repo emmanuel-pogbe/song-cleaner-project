@@ -233,10 +233,37 @@ def _decode_content(body: str, start: int | None, unicode_fallback: int = 1) -> 
                     fallback -= 1
                 index = end
                 continue
+            if name in {
+                "plain",
+                "fntnamaut",
+                "f",
+                "fs",
+                "sdewtemplatestyle",
+                "b",
+                "cf",
+                "shad",
+                "sdstroke",
+                "sdnotstroke",
+                "sdstrokewidthf",
+                "sdnotshad",
+                "sdnotbold",
+                "sdshadalpha",
+                "sdshadradiusf",
+                "sdshadoffsf",
+                "sdfsauto",
+                "super",
+                "nosupersub",
+                "i",
+            }:
+                index = end
+                continue
             raise RTFError(
                 f"Unsupported RTF control inside song text: \\{name}."
             )
         elif char == "{":
+            if body.startswith(r"{\*", index):
+                index = _skip_group(body, index)
+                continue
             raise RTFError(
                 "Inline RTF formatting or nested destinations are not supported "
                 "for safe editing of this paragraph."
@@ -330,6 +357,29 @@ def _split_paragraph_group(group: str) -> tuple[list[str], bool]:
     return paragraphs, True
 
 
+def _parsed_slide_count(
+    parsed: list[tuple[dict[str, Any], bool]], *, whitespace_blank: bool
+) -> int:
+    slide_count = 0
+    has_paragraph = False
+    for paragraph, legacy_group in parsed:
+        text = paragraph["text"]
+        is_blank = not (text.strip() if whitespace_blank else text)
+        if legacy_group and is_blank and not paragraph["marker"]:
+            if has_paragraph:
+                slide_count += 1
+                has_paragraph = False
+            continue
+        if paragraph["marker"]:
+            if has_paragraph:
+                slide_count += 1
+                has_paragraph = False
+            if not text:
+                continue
+        has_paragraph = True
+    return slide_count + int(has_paragraph)
+
+
 def parse_rtf(rtf: str, slide_uids: str | None = None) -> dict[str, Any]:
     if not isinstance(rtf, str) or not rtf.strip():
         raise RTFError("Song lyrics are empty or not valid RTF text.")
@@ -352,6 +402,12 @@ def parse_rtf(rtf: str, slide_uids: str | None = None) -> dict[str, Any]:
     trailer = rtf[groups[-1][1] :]
     if not re.fullmatch(r"\s*}\s*", trailer):
         raise RTFError("Unsupported content appears after the EasyWorship paragraphs.")
+    uid_list = [value for value in (slide_uids or "").split(",") if value]
+    use_whitespace_legacy_boundaries = bool(
+        uid_list
+        and _parsed_slide_count(parsed, whitespace_blank=False) != len(uid_list)
+        and _parsed_slide_count(parsed, whitespace_blank=True) == len(uid_list)
+    )
     slides: list[dict[str, Any]] = []
     current: list[dict[str, Any]] = []
     style_map: dict[str, str] = {}
@@ -367,7 +423,12 @@ def parse_rtf(rtf: str, slide_uids: str | None = None) -> dict[str, Any]:
             current = []
 
     for paragraph, legacy_group in parsed:
-        if legacy_group and not paragraph["text"] and not paragraph["marker"]:
+        is_blank = not (
+            paragraph["text"].strip()
+            if use_whitespace_legacy_boundaries
+            else paragraph["text"]
+        )
+        if legacy_group and is_blank and not paragraph["marker"]:
             finish_slide()
             continue
         if paragraph["marker"]:
@@ -395,7 +456,25 @@ def parse_rtf(rtf: str, slide_uids: str | None = None) -> dict[str, Any]:
     body_template = body_template or _DEFAULT_BODY_TEMPLATE
     label_template = label_template or _DEFAULT_LABEL_TEMPLATE
     marker_template = marker_template or _DEFAULT_MARKER_TEMPLATE
-    uid_list = [value for value in (slide_uids or "").split(",") if value]
+    if uid_list and len(uid_list) > len(slides):
+        missing_slides = len(uid_list) - len(slides)
+        empty_legacy_paragraphs = sum(
+            1
+            for paragraph, legacy_group in parsed
+            if legacy_group and not paragraph["text"] and not paragraph["marker"]
+        )
+        if missing_slides <= empty_legacy_paragraphs:
+            for _ in range(missing_slides):
+                paragraph_id = uuid.uuid4().hex
+                style_map[paragraph_id] = body_template
+                slides.append(
+                    {
+                        "id": uuid.uuid4().hex,
+                        "paragraphs": [
+                            {"id": paragraph_id, "kind": "text", "text": ""}
+                        ],
+                    }
+                )
     if uid_list and len(uid_list) != len(slides):
         raise RTFError(
             f"The RTF has {len(slides)} slides but slide_uids contains "

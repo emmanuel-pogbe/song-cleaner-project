@@ -20,7 +20,7 @@ from song_cleaner.db import (
     initialize_users_db,
     load_source_song,
 )
-from song_cleaner.workflow import claim_batch, create_editor
+from song_cleaner.workflow import WorkflowError, claim_batch, create_editor
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +65,7 @@ class AppWorkflowTests(unittest.TestCase):
                 "SONGWORDS_DB_PATH": str(self.words),
                 "ADMIN_USERNAME": "Admin900",
                 "ADMIN_INITIAL_PASSWORD": "initial-test-password",
+                "SIGNUP_SECRET_CODE": "test-signup-code",
                 "APP_ENV": "test",
                 "HOST": "127.0.0.1",
                 "PORT": 8000,
@@ -402,6 +403,87 @@ class AppWorkflowTests(unittest.TestCase):
         self.assertEqual(len(ids[1]), 10)
         self.assertTrue(ids[0].isdisjoint(ids[1]))
 
+    def test_claim_batch_caps_active_todo_work_at_fifty(self):
+        with connect_users(str(self.users)) as conn:
+            admin_id = conn.execute(
+                "SELECT id FROM users WHERE username = 'Admin900'"
+            ).fetchone()["id"]
+        editor = create_editor(
+            str(self.users), admin_id, "EditorLimit", "editor-password"
+        )
+        now = "2026-01-01T00:00:00+00:00"
+        with connect_users(str(self.users)) as conn:
+            conn.executemany(
+                """INSERT INTO song_workflow
+                   (song_id, status, assigned_user_id, updated_at)
+                   VALUES (?, 'assigned', ?, ?)""",
+                [(10_000 + index, editor["id"], now) for index in range(48)],
+            )
+            conn.execute(
+                """UPDATE song_workflow
+                   SET status = 'changes_requested', assigned_user_id = ?
+                   WHERE song_id = 3164""",
+                (editor["id"],),
+            )
+            conn.execute(
+                """UPDATE song_workflow
+                   SET status = 'in_review', assigned_user_id = ?
+                   WHERE song_id = 1""",
+                (editor["id"],),
+            )
+            conn.execute(
+                """UPDATE song_workflow
+                   SET status = 'approved', assigned_user_id = ?
+                   WHERE song_id = 2""",
+                (editor["id"],),
+            )
+            conn.commit()
+
+        result = claim_batch(
+            str(self.users), str(self.songs), str(self.words), editor["id"], 10
+        )
+        self.assertEqual(result["claimed_count"], 1)
+        with connect_users(str(self.users)) as conn:
+            active_count = conn.execute(
+                """SELECT COUNT(*) FROM song_workflow
+                   WHERE assigned_user_id = ?
+                     AND status IN ('assigned', 'in_progress', 'changes_requested')""",
+                (editor["id"],),
+            ).fetchone()[0]
+            self.assertEqual(active_count, 50)
+            self.assertEqual(
+                conn.execute(
+                    """SELECT COUNT(*) FROM song_workflow
+                       WHERE assigned_user_id = ? AND status = 'in_review'""",
+                    (editor["id"],),
+                ).fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                conn.execute(
+                    """SELECT COUNT(*) FROM song_workflow
+                       WHERE assigned_user_id = ? AND status = 'approved'""",
+                    (editor["id"],),
+                ).fetchone()[0],
+                1,
+            )
+        with self.assertRaises(WorkflowError) as raised:
+            claim_batch(
+                str(self.users), str(self.songs), str(self.words), editor["id"], 10
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("already have 50 songs", str(raised.exception))
+
+        client = self.app.test_client()
+        self.login(client, "EditorLimit", "editor-password")
+        response = client.post(
+            "/api/batches",
+            json={"size": 10},
+            headers={"X-CSRF-Token": self.csrf(client, "/")},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("already have 50 songs", response.get_json()["error"])
+
     def test_login_requires_csrf_and_admin_endpoints_require_role(self):
         response = self.admin.post(
             "/login",
@@ -417,6 +499,74 @@ class AppWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 set(archive.namelist()), {"Songs.db", "SongWords.db"}
             )
+
+    def test_self_signup_requires_secret_code_and_creates_editor_account(self):
+        client = self.app.test_client()
+        token = self.csrf(client, "/login")
+
+        missing_csrf = client.post(
+            "/signup",
+            data={
+                "username": "NewEditor",
+                "password": "new-editor-password",
+                "signup_code": "test-signup-code",
+            },
+        )
+        self.assertEqual(missing_csrf.status_code, 400)
+
+        rejected = client.post(
+            "/signup",
+            data={
+                "csrf_token": token,
+                "username": "NewEditor",
+                "password": "new-editor-password",
+                "signup_code": "wrong-code",
+            },
+        )
+        self.assertEqual(rejected.status_code, 403)
+        with connect_users(str(self.users)) as conn:
+            self.assertIsNone(
+                conn.execute(
+                    "SELECT id FROM users WHERE username = 'NewEditor'"
+                ).fetchone()
+            )
+
+        self.app.config["SIGNUP_SECRET_CODE"] = ""
+        unavailable = client.post(
+            "/signup",
+            data={
+                "csrf_token": token,
+                "username": "NewEditor",
+                "password": "new-editor-password",
+                "signup_code": "test-signup-code",
+            },
+        )
+        self.assertEqual(unavailable.status_code, 403)
+        self.app.config["SIGNUP_SECRET_CODE"] = "test-signup-code"
+
+        created = client.post(
+            "/signup",
+            data={
+                "csrf_token": token,
+                "username": "NewEditor",
+                "password": "new-editor-password",
+                "signup_code": "test-signup-code",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(created.status_code, 200)
+        self.assertEqual(client.get("/api/me").get_json()["user"]["role"], "editor")
+        with connect_users(str(self.users)) as conn:
+            user = conn.execute(
+                "SELECT id, role, active FROM users WHERE username = 'NewEditor'"
+            ).fetchone()
+            audit = conn.execute(
+                """SELECT actor_id, action FROM audit_log
+                   WHERE action = 'editor_self_registered'"""
+            ).fetchone()
+        self.assertEqual(user["role"], "editor")
+        self.assertEqual(user["active"], 1)
+        self.assertIsNone(audit["actor_id"])
 
     def test_admin_can_create_unique_timestamped_database_backups(self):
         backup_root = Path(self.app.config["BACKUP_DIR"])
