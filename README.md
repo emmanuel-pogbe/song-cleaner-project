@@ -124,3 +124,15 @@ python check_rtf_database.py --database .\SongWords.db --log-file .\rtf-check.lo
 The checker continues past invalid rows, logs their song IDs, and exits with a
 nonzero status if any row fails. Treat failures as a deployment blocker and
 review the log; it does not modify the source database.
+
+After cleaning or adding songs, rebuild EasyWorship's search index from the
+matching song and lyrics databases:
+
+```powershell
+python rebuild_songkeys.py .\Songs.db .\SongWords.db .\SongKeys.db
+```
+
+The script extracts searchable lyrics directly from RTF without an additional
+parser dependency, combines field flags when a word appears in multiple
+fields, validates the generated database, and replaces the output only after
+the rebuild succeeds.
