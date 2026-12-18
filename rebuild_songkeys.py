@@ -21,7 +21,10 @@ from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+import time
+from dotenv import load_dotenv
 
+load_dotenv()
 
 TOKEN_RE = re.compile(r"[a-z0-9]+(?:'[a-z0-9]+)*", re.IGNORECASE)
 APOSTROPHE_TRANSLATION = str.maketrans(
@@ -490,7 +493,28 @@ def main() -> int:
         print(f"Error rebuilding SongKeys.db: {exc}", file=sys.stderr)
         return 1
     return 0
+def main_with_args(songs_db, songwords_db, output_db):
+    """Rebuild EasyWorship SongKeys.db from Songs.db and SongWords.db"""
+    for path in (songs_db, songwords_db):
+        if not Path(path).is_file():
+            raise ValueError(f"input database does not exist: {path}")
 
+    try:
+        rebuild(Path(songs_db), Path(songwords_db), Path(output_db))
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        print(f"Error rebuilding SongKeys.db: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
+BASE_PATH = os.getenv("BASE_PATH_FOR_REBUILD")
+SONG_PATH = os.path.join(BASE_PATH, "Songs.db")
+SONGWORDS_PATH = os.path.join(BASE_PATH, "SongWords.db")
+SONGKEYS_PATH = os.path.join(BASE_PATH, "SongKeys.db")
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # raise SystemExit(main())
+    start_time = time.perf_counter()
+    main_with_args(SONG_PATH, SONGWORDS_PATH, SONGKEYS_PATH)
+    end_time = time.perf_counter()
+    elapsed_time = end_time - start_time
+    print(f"Elapsed time: {elapsed_time:.2f} seconds")
+    
