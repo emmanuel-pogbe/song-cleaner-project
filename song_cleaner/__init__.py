@@ -32,6 +32,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             pass
     if test_config:
         app.config.update(test_config)
+        if "SONGCLASSIFICATION_DB_PATH" not in test_config:
+            app.config.pop("SONGCLASSIFICATION_DB_PATH", None)
 
     required = (
         "SECRET_KEY",
@@ -57,6 +59,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         app.config.get("DEFAULT_SONGWORDS_DB_PATH")
         or source_paths[1].with_name("DefaultSongWords.db")
     ).expanduser().resolve()
+    classification_db_path = Path(
+        app.config.get("SONGCLASSIFICATION_DB_PATH")
+        or source_paths[0].with_name("songclassification.db")
+    ).expanduser().resolve()
     default_csv_path = Path(
         app.config.get("DEFAULT_SONGS_CSV_PATH")
         or Path(__file__).resolve().parents[1] / "default_easyworship_songs.csv"
@@ -71,16 +77,24 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         for source_path in source_paths
     ):
         raise ConfigError("Users.db must be a separate file from the EasyWorship databases.")
-    database_paths = (user_path, *source_paths, default_songs_path, default_words_path)
+    database_paths = (
+        user_path,
+        *source_paths,
+        default_songs_path,
+        default_words_path,
+        classification_db_path,
+    )
     if len(set(database_paths)) != len(database_paths):
         raise ConfigError(
-            "Users, source, and default song archive databases must all use different files."
+            "Users, source, archive, and song classification databases must all "
+            "use different files."
         )
 
     app.config.update(
         DEFAULT_SONGS_DB_PATH=str(default_songs_path),
         DEFAULT_SONGWORDS_DB_PATH=str(default_words_path),
         DEFAULT_SONGS_CSV_PATH=str(default_csv_path),
+        SONGCLASSIFICATION_DB_PATH=str(classification_db_path),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         MAX_CONTENT_LENGTH=1_048_576,

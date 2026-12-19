@@ -216,7 +216,14 @@ def register_routes(app: Flask) -> None:
     def available_songs():
         users_path, songs_path, words_path, _ = _settings()
         return jsonify(
-            list_available(users_path, songs_path, words_path)
+            list_available(
+                users_path,
+                songs_path,
+                words_path,
+                classification_path=current_app.config[
+                    "SONGCLASSIFICATION_DB_PATH"
+                ],
+            )
         )
 
     @app.post("/api/batches")
@@ -231,6 +238,9 @@ def register_routes(app: Flask) -> None:
                 words_path,
                 int(session["user_id"]),
                 body.get("size"),
+                classification_path=current_app.config[
+                    "SONGCLASSIFICATION_DB_PATH"
+                ],
             )
         except WorkflowError as error:
             return _service_error(error)

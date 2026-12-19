@@ -20,7 +20,12 @@ from song_cleaner.db import (
     initialize_users_db,
     load_source_song,
 )
-from song_cleaner.workflow import WorkflowError, claim_batch, create_editor
+from song_cleaner.workflow import (
+    WorkflowError,
+    claim_batch,
+    create_editor,
+    list_user_songs,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -402,6 +407,91 @@ class AppWorkflowTests(unittest.TestCase):
         self.assertEqual(len(ids[0]), 10)
         self.assertEqual(len(ids[1]), 10)
         self.assertTrue(ids[0].isdisjoint(ids[1]))
+
+    def test_user_songs_order_recent_in_progress_assignments_first(self):
+        with connect_users(str(self.users)) as conn:
+            admin_id = conn.execute(
+                "SELECT id FROM users WHERE username = 'Admin900'"
+            ).fetchone()["id"]
+        editor = create_editor(
+            str(self.users), admin_id, "EditorRecent", "recent-password"
+        )
+        with connect_users(str(self.users)) as conn:
+            conn.executemany(
+                """UPDATE song_workflow
+                   SET status = ?, assigned_user_id = ?, assigned_at = ?
+                   WHERE song_id = ?""",
+                [
+                    ("in_progress", editor["id"], "2026-01-01T00:00:00+00:00", 1),
+                    ("in_progress", editor["id"], "2026-02-01T00:00:00+00:00", 2),
+                    ("assigned", editor["id"], "2026-03-01T00:00:00+00:00", 3),
+                ],
+            )
+
+        songs = list_user_songs(
+            str(self.users), str(self.songs), editor["id"]
+        )
+        self.assertEqual([song["song_id"] for song in songs[:3]], [2, 1, 3])
+        self.assertEqual(
+            [song["status"] for song in songs[:3]],
+            ["in_progress", "in_progress", "assigned"],
+        )
+
+    def test_available_songs_order_non_english_first_when_classification_exists(self):
+        with connect_users(str(self.users)) as conn:
+            admin_id = conn.execute(
+                "SELECT id FROM users WHERE username = 'Admin900'"
+            ).fetchone()["id"]
+        create_editor(
+            str(self.users), admin_id, "EditorLanguage", "language-password"
+        )
+        client = self.app.test_client()
+        self.login(client, "EditorLanguage", "language-password")
+
+        response = client.get("/api/songs/available")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [song["song_id"] for song in response.get_json()["songs"][:3]],
+            [1, 2, 3],
+        )
+
+        classification_path = Path(
+            self.app.config["SONGCLASSIFICATION_DB_PATH"]
+        )
+        connection = sqlite3.connect(classification_path)
+        try:
+            connection.execute(
+                """CREATE TABLE songclassification (
+                       song_id INTEGER PRIMARY KEY,
+                       is_english INTEGER NOT NULL
+                           CHECK (is_english IN (0, 1))
+                   )"""
+            )
+            connection.executemany(
+                "INSERT INTO songclassification (song_id, is_english) "
+                "VALUES (?, ?)",
+                [(1, 1), (2, 0), (3, 0), (3164, 0)],
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        response = client.get("/api/songs/available")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [song["song_id"] for song in response.get_json()["songs"][:3]],
+            [2, 3, 3164],
+        )
+        response = client.post(
+            "/api/batches",
+            json={"size": 10},
+            headers={"X-CSRF-Token": self.csrf(client, "/")},
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            [song["song_id"] for song in response.get_json()["songs"][:3]],
+            [2, 3, 3164],
+        )
 
     def test_claim_batch_caps_active_todo_work_at_fifty(self):
         with connect_users(str(self.users)) as conn:

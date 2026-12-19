@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from song_cleaner.config import ConfigError, load_config
 
@@ -23,6 +24,14 @@ class ConfigTests(unittest.TestCase):
     def test_loads_optional_signup_secret_code(self):
         environment = {**self.environment, "SIGNUP_SECRET_CODE": "private-code"}
         self.assertEqual(load_config(environment)["SIGNUP_SECRET_CODE"], "private-code")
+
+    def test_loads_optional_song_classification_path(self):
+        path = "data/songclassification.db"
+        environment = {**self.environment, "SONGCLASSIFICATION_DB_PATH": path}
+        self.assertEqual(
+            load_config(environment)["SONGCLASSIFICATION_DB_PATH"],
+            str(Path(path).resolve()),
+        )
 
     def test_rejects_short_or_non_alphanumeric_admin_username(self):
         for username in ("abc", "Admin-2026"):

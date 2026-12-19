@@ -8,6 +8,19 @@ Song Cleaner is a Flask application for editing existing EasyWorship songs with 
 - The matching EasyWorship `Songs.db` and `SongWords.db` files
 - A persistent writable directory for `Users.db`
 
+## Song language classification
+
+Set `JEV_API_KEY` in the environment, then run from the repository root:
+
+```powershell
+$env:JEV_API_KEY = "your-key"
+python .\song_cleaner\classify-songs.py
+```
+
+By default, the script reads `Songs.db` and `SongWords.db` from the repository root and creates or resumes `songclassification.db` there. Use `--songs-db`, `--songwords-db`, or `--output-db` to select other paths. The source databases are opened read-only; each successful result is saved immediately, so rerunning skips songs already classified. The script prints per-song API timing and total run time.
+
+The app looks for `songclassification.db` beside the configured `Songs.db` by default. When present, available songs and batch claims put non-English songs first; songs without a classification follow the existing English songs. If the file is absent, the existing catalog order is unchanged. Set `SONGCLASSIFICATION_DB_PATH` if the classification database is stored elsewhere.
+
 ## Local setup (PowerShell)
 
 From the project directory:
@@ -48,6 +61,7 @@ Copy `.env.example` into a protected deployment environment and set unique value
 | `USERS_DB_PATH` | Yes | Persistent app database for users, assignments, drafts, reviews, and audit history. |
 | `SONGS_DB_PATH` | Yes | Path to the EasyWorship song database. |
 | `SONGWORDS_DB_PATH` | Yes | Path to the matching EasyWorship lyrics database. |
+| `SONGCLASSIFICATION_DB_PATH` | No | Optional classification database path; defaults to `songclassification.db` beside `SONGS_DB_PATH`. |
 | `ADMIN_USERNAME` | Yes | Initial admin username; 4-32 alphanumeric characters. The deprecated `ADMIN_LOGIN_NUMBER` name remains accepted as a compatibility fallback. |
 | `ADMIN_INITIAL_PASSWORD` | Yes | Initial password used only if that admin does not already exist; minimum 4 characters. |
 | `SIGNUP_SECRET_CODE` | No | Private code required for self-service editor sign-up. If unset, public sign-up is disabled. |

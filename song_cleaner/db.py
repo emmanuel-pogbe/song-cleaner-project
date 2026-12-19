@@ -614,7 +614,11 @@ def archive_default_songs(
             conn.close()
 
 
-def list_catalog(songs_path: str, words_path: str) -> list[dict[str, Any]]:
+def list_catalog(
+    songs_path: str,
+    words_path: str,
+    classification_path: str | None = None,
+) -> list[dict[str, Any]]:
     with connect_words(words_path, read_only=True) as words:
         word_song_ids = {
             row[0]
@@ -623,10 +627,73 @@ def list_catalog(songs_path: str, words_path: str) -> list[dict[str, Any]]:
                    WHERE song_id IS NOT NULL AND words IS NOT NULL AND length(words) > 0"""
             )
         }
+    classification_db = (
+        Path(classification_path).expanduser().resolve()
+        if classification_path is not None
+        else None
+    )
+    classification_exists = (
+        classification_db is not None and classification_db.exists()
+    )
+    if classification_exists and not classification_db.is_file():
+        raise DatabaseError(
+            f"Song classification database is not a file: {classification_db}"
+        )
+
     with connect_songs(songs_path, read_only=True) as songs:
-        rows = songs.execute(
-            "SELECT rowid, title, author FROM song ORDER BY song_item_uid, rowid"
-        ).fetchall()
+        if classification_exists:
+            songs.execute(
+                "ATTACH DATABASE ? AS songclassificationdb",
+                (classification_db.as_uri() + "?mode=ro",),
+            )
+            table = songs.execute(
+                """SELECT 1 FROM songclassificationdb.sqlite_master
+                   WHERE type = 'table' AND name = 'songclassification'"""
+            ).fetchone()
+            if table is None:
+                raise DatabaseError(
+                    "Song classification database is missing the "
+                    "songclassification table."
+                )
+            columns = {
+                row["name"]: row
+                for row in songs.execute(
+                    "PRAGMA songclassificationdb.table_info(songclassification)"
+                )
+            }
+            if (
+                "song_id" not in columns
+                or "is_english" not in columns
+                or columns["song_id"]["pk"] != 1
+                or not columns["is_english"]["notnull"]
+            ):
+                raise DatabaseError(
+                    "songclassification must have a song_id primary key "
+                    "and a non-null is_english column."
+                )
+            invalid_classification = songs.execute(
+                """SELECT song_id, is_english
+                   FROM songclassificationdb.songclassification
+                   WHERE is_english IS NULL OR is_english NOT IN (0, 1)
+                   LIMIT 1"""
+            ).fetchone()
+            if invalid_classification:
+                raise DatabaseError(
+                    "Song classification database contains an invalid "
+                    f"is_english value for song {invalid_classification['song_id']}."
+                )
+            rows = songs.execute(
+                """SELECT song.rowid, song.title, song.author
+                   FROM song
+                   LEFT JOIN songclassificationdb.songclassification AS classification
+                     ON classification.song_id = song.rowid
+                   ORDER BY COALESCE(classification.is_english, 1) ASC,
+                            song.song_item_uid, song.rowid"""
+            ).fetchall()
+        else:
+            rows = songs.execute(
+                "SELECT rowid, title, author FROM song ORDER BY song_item_uid, rowid"
+            ).fetchall()
     return [
         {
             "song_id": int(row["rowid"]),

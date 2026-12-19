@@ -82,9 +82,13 @@ def authenticate(
 
 
 def list_available(
-    users_path: str, songs_path: str, words_path: str, limit: int = 20
+    users_path: str,
+    songs_path: str,
+    words_path: str,
+    limit: int = 20,
+    classification_path: str | None = None,
 ) -> dict[str, Any]:
-    catalog = list_catalog(songs_path, words_path)
+    catalog = list_catalog(songs_path, words_path, classification_path)
     conn = connect_users(users_path)
     try:
         ready = {
@@ -105,10 +109,11 @@ def claim_batch(
     words_path: str,
     user_id: int,
     size: int,
+    classification_path: str | None = None,
 ) -> dict[str, Any]:
     if isinstance(size, bool) or size not in {10, 20, 30}:
         raise WorkflowError("Batch size must be 10, 20, or 30.", 422)
-    catalog = list_catalog(songs_path, words_path)
+    catalog = list_catalog(songs_path, words_path, classification_path)
     source_ids = [row["song_id"] for row in catalog]
     source_by_id = {row["song_id"]: row for row in catalog}
     conn = connect_users(users_path)
@@ -187,7 +192,8 @@ def list_user_songs(users_path: str, songs_path: str, user_id: int) -> list[dict
                    WHEN 'changes_requested' THEN 1
                    WHEN 'assigned' THEN 2
                    WHEN 'in_review' THEN 3
-                   WHEN 'approved' THEN 4 ELSE 5 END, song_id""",
+                   WHEN 'approved' THEN 4 ELSE 5 END,
+                   assigned_at DESC, song_id""",
             (user_id,),
         ).fetchall()
     finally:
